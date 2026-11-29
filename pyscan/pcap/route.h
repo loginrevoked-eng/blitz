@@ -8,6 +8,7 @@
 struct mac_ip_t {
     uint8_t  mac[6];
     uint32_t ipv4;
+    uint32_t netmask;
 };
 
 struct route_t {

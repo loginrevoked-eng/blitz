@@ -56,10 +56,16 @@ static bool get_eth(PIP_ADAPTER_ADDRESSES adapters, struct route_t *r) {
         }
 
         uint32_t self_ipv4 = 0;
+        uint32_t self_mask = 0;
         for (PIP_ADAPTER_UNICAST_ADDRESS ua = curr->FirstUnicastAddress; ua != NULL; ua = ua->Next) {
             if (ua->Address.lpSockaddr->sa_family == AF_INET) {
                 struct sockaddr_in *sa_in = (struct sockaddr_in *)ua->Address.lpSockaddr;
                 self_ipv4 = sa_in->sin_addr.s_addr;
+
+                ULONG mask = 0;
+                if (ConvertLengthToIpv4Mask(ua->OnLinkPrefixLength, &mask) == NO_ERROR) {
+                    self_mask = (uint32_t)mask;
+                }
                 break;
             }
         }
@@ -71,11 +77,13 @@ static bool get_eth(PIP_ADAPTER_ADDRESSES adapters, struct route_t *r) {
         snprintf(r->if_name, sizeof(r->if_name), "\\Device\\NPF_%s", curr->AdapterName);
         memcpy(r->if_addr.mac, curr->PhysicalAddress, sizeof(r->if_addr.mac));
         r->if_addr.ipv4 = self_ipv4;
+        r->if_addr.netmask = self_mask; /* or r->netmask = self_mask */
         return true;
     }
 
     return false;
 }
+
 
 static bool get_gw(PIP_ADAPTER_ADDRESSES adapters, struct route_t *r) {
     const char *guid = strchr(r->if_name, '{');

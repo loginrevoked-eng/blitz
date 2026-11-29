@@ -6,7 +6,9 @@
 
 static int IpPicker_InitConfig(IpPicker *picker, char *cidr_text,
                                uint32_t bucket_width,
-                               uint32_t cooldown_period, IpPickerFlags flags)
+                               uint32_t cooldown_period,
+                               const uint16_t *ports, uint32_t ports_len,
+                               IpPickerFlags flags)
 {
     if (picker == NULL || cidr_text == NULL || bucket_width == 0)
         return 0;
@@ -16,6 +18,8 @@ static int IpPicker_InitConfig(IpPicker *picker, char *cidr_text,
     picker->config.cooldown_period = cooldown_period;
     picker->config.exclude_private_ranges = (flags & IP_PICKER_EXCLUDE_PRIVATE_RANGES) != 0;
     picker->flags = flags;
+    picker->ports = ports;
+    picker->ports_len = ports_len;
     return 1;
 }
 
@@ -59,10 +63,11 @@ char *IpPicker_ConfigHighlight(IpPicker *picker)
     if (highlight == NULL)
         return NULL;
 
-    if (appendf(&highlight, "cidr=%s, bucket_width=%u, cooldown_period=%u, exclude_private_ranges=%s, resumable=%s)",
+    if (appendf(&highlight, "cidr=%s, bucket_width=%u, cooldown_period=%u, ports=%u, exclude_private_ranges=%s, resumable=%s)",
                 picker->config.cidr_text != NULL ? picker->config.cidr_text : "(null)",
                 (unsigned)picker->config.bucket_width,
                 (unsigned)picker->config.cooldown_period,
+                (unsigned)picker->ports_len,
                 picker->config.exclude_private_ranges ? "true" : "false",
                 (picker->flags & IP_PICKER_RESUMABLE) ? "true" : "false") == NULL) {
         free(highlight);
@@ -86,6 +91,7 @@ static void IpPicker_InitFailureCleanup(IpPicker *picker, InitCallbackHandle *ca
 
 IpPicker *IpPicker_Initialize(char *cidr_text, uint32_t bucket_width,
                               uint32_t cooldown_period,
+                              const uint16_t *ports, uint32_t ports_len,
                               const char *resume_json, IpPickerFlags flags,
                               InitCallback callback, void *callback_arg)
 {
@@ -101,7 +107,7 @@ IpPicker *IpPicker_Initialize(char *cidr_text, uint32_t bucket_width,
     }
 
     if (!IpPicker_InitConfig(picker, cidr_text, bucket_width,
-                             cooldown_period, flags))
+                             cooldown_period, ports, ports_len, flags))
     {
         IpPicker_InitFailureCleanup(picker, callback_handle);
         return NULL;
@@ -116,11 +122,11 @@ IpPicker *IpPicker_Initialize(char *cidr_text, uint32_t bucket_width,
     InitCallbackRequestStop(callback_handle);
     InitCallbackWait(callback_handle);
     return picker;
-
 }
 
-
-IpPicker *IpPicker_InitSimple(char *cidr, uint32_t max_hosts, uint32_t rate)
+IpPicker *IpPicker_InitSimple(char *cidr, uint32_t max_hosts, uint32_t rate,
+                              const uint16_t *ports, uint32_t ports_len,
+                              IpPickerFlags flags)
 {
-    return IpPicker_Initialize(cidr, max_hosts, rate, NULL, 0, NULL, NULL);
+    return IpPicker_Initialize(cidr, max_hosts, rate, ports, ports_len, NULL, flags, NULL, NULL);
 }

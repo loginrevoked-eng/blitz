@@ -1,9 +1,10 @@
 #ifndef SYNPKT_H
 #define SYNPKT_H
 
+#include "route.h"
 #include <stddef.h>
 #include <stdint.h>
-
+#include "arpcache.h"
 #define ETH_HLEN 14
 #define IP_HLEN 20
 #define TCP_HLEN 20
@@ -67,6 +68,7 @@ typedef struct {
     uint16_t src_port;
     const uint8_t *seq_key;
     size_t seq_key_len;
+    struct route_t route;
 } syn_scan_config_t;
 
 typedef struct {
@@ -81,6 +83,10 @@ typedef struct {
     uint8_t dst_ip[4];
     uint16_t dst_port;
 }scan_cookie_t;
+
+
+
+
 
 void tcp_init(tcp_hdr_t *t);
 void ip_init(ip_hdr_t *ip);
@@ -102,6 +108,6 @@ int verify_incoming(const eth_hdr_t *reply, const uint8_t *key, size_t key_len);
 
 int eth_printf(const eth_hdr_t *hdr, char *out, size_t len);
 
-void syn_init(eth_hdr_t *out, const syn_scan_config_t *cfg, const scan_target_t *target);
+void syn_init(eth_hdr_t *out, const syn_scan_config_t *cfg, const scan_target_t *target, struct arp_cache_entry_t *ac);
 uint64_t scan_target_u64_cannonical_key(scan_target_t *t);
 #endif

@@ -1,13 +1,16 @@
 #include "pkt.h"
+#include "nanosha256.h"
+#include "logging.h"
 
+#include <stddef.h>
 #include <stdio.h>
 #include <string.h>
 
-#include <openssl/crypto.h>
-#include <openssl/evp.h>
-#include <openssl/rand.h>
-
-
+#include <winsock2.h>
+#include <iphlpapi.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <time.h>
 
 static inline void scan_target_normalize(scan_target_t *target)
 {
@@ -288,29 +291,47 @@ int eth_from_wire(const uint8_t *data, size_t len, eth_hdr_t *out) {
     return 0;
 }
 
-uint32_t compute_cookie(const scan_cookie_t cookie, const uint8_t *key, size_t key_len) {
+
+
+uint32_t compute_cookie(const scan_cookie_t cookie, const uint8_t *key, size_t key_len)
+{
+    uint8_t digest[32];
     uint8_t tuple[12];
     memcpy(tuple, cookie.src_ip, 4);
     write_u16_big_endian(tuple + 4, cookie.src_port);
     memcpy(tuple + 6, cookie.dst_ip, 4);
     write_u16_big_endian(tuple + 10, cookie.dst_port);
 
-    uint8_t digest[EVP_MAX_MD_SIZE];
-    unsigned int dlen = 0;
-    EVP_MD_CTX *ctx = EVP_MD_CTX_new();
-    EVP_DigestInit_ex(ctx, EVP_sha256(), NULL);
-    EVP_DigestUpdate(ctx, key, key_len);
-    EVP_DigestUpdate(ctx, tuple, sizeof tuple);
-    EVP_DigestFinal_ex(ctx, digest, &dlen);
-    EVP_MD_CTX_free(ctx);
+    SHA256_CTX ctx;
+    SHA256_Init(&ctx);
+    if (key && key_len > 0) {
+        SHA256_Update(&ctx, key, key_len);
+    }
+    SHA256_Update(&ctx, tuple, sizeof(tuple));
+    SHA256_Final(digest, &ctx);
     return read_u32_big_endian(digest);
 }
 
-static void syn_set_id(eth_hdr_t *eth) {
-    uint8_t id_bytes[2];
-    if (RAND_bytes(id_bytes, sizeof id_bytes) == 1)
-        eth->ip.packet_id = read_u16_big_endian(id_bytes);
+
+
+
+
+
+
+
+
+static void syn_set_id(eth_hdr_t *eth)
+{
+    static _Thread_local uint64_t state = 0;
+    if (state == 0) {
+        state = (uint64_t)time(NULL) ^ (uintptr_t)&state ^ 0x9e3779b97f4a7c15ULL;
+    }
+    state ^= state >> 12;
+    state ^= state << 25;
+    state ^= state >> 27;
+    eth->ip.packet_id = (uint16_t)((state * 0x2545F4914F6CDD1DULL) >> 48);
 }
+
 
 void sign_packet(eth_hdr_t *eth, const uint8_t *key, size_t key_len) {
     const ip_hdr_t *ip = &eth->ip;
@@ -334,15 +355,97 @@ int verify_incoming(const eth_hdr_t *reply, const uint8_t *key, size_t key_len) 
     uint32_t expected = compute_cookie(cookie, key, key_len);
     uint32_t received = ip->tcp.ack - 1;
 
-    uint8_t a[4], b[4];
-    write_u32_big_endian(a, expected);
-    write_u32_big_endian(b, received);
-    return CRYPTO_memcmp(a, b, 4) == 0;
+    volatile uint32_t diff = expected ^ received;
+    return diff == 0;
 }
 
-void syn_init(eth_hdr_t *out, const syn_scan_config_t *cfg, const scan_target_t *target) {
-    eth_init(out);
+
+
+
+
+static bool do_arp(uint32_t src_ip, uint32_t dst_ip, uint8_t *out_mac, struct arp_cache_entry_t *ac)
+{
+    if (ac && memcmp(&ac->ip, &dst_ip, 4) == 0) {
+        if (ac->accessible == 1) {
+            memcpy(out_mac, ac->mac, 6);
+            return true;
+        }
+        memset(out_mac, 0, 6);
+        return false;
+    }
+
+    uint64_t mac_buf = 0;
+    ULONG mac_len = 6;
+    info("doing arp resolution because %u:%u:%u:%u because it was not in cache and its in the same subnet", (dst_ip & 0xFF) >> 0, (dst_ip & 0xFF00) >> 8, (dst_ip & 0xFFFF00) >> 16, (dst_ip & 0xFFFFFF00) >> 24);
+    bool ok = (SendARP((IPAddr)dst_ip, (IPAddr)src_ip, &mac_buf, &mac_len) == NO_ERROR && mac_len == 6);
+
+    if (ok) {
+        memcpy(out_mac, &mac_buf, 6);
+    } else {
+        memset(out_mac, 0, 6);
+    }
+
+    if (ac) {
+        memcpy(&ac->ip, &dst_ip, 4);
+        ac->accessible = ok ? 1 : 0;
+        memcpy(ac->mac, out_mac, 6);
+    }
+
+    return ok;
+}
+
+
+
+void syn_set_dst_mac(eth_hdr_t *out, const syn_scan_config_t *cfg, struct arp_cache_entry_t *ac)
+{
+    if (ac && ac->seen && ac->accessible)
+    {
+        memcpy(out->dst_mac, ac->mac, 6);
+        return;
+    }
+    uint32_t src_ip, dst_ip;
+    memcpy(&src_ip, out->ip.src_ip, 4);
+    memcpy(&dst_ip, out->ip.dst_ip, 4);
+
+    if ((src_ip & cfg->route.if_addr.netmask) == (dst_ip & cfg->route.if_addr.netmask))
+    {
+        uint8_t dst_mac[6]; /* array of 6 bytes */
+        if (do_arp(src_ip, dst_ip, dst_mac, ac))
+        {
+            memcpy(out->dst_mac, dst_mac, 6);
+            if (ac)
+            {
+                ac->seen = 1;
+                ac->accessible = 1;
+                ac->same_lan = 1;
+                memcpy(ac->mac, out->dst_mac, 6);
+            }
+            return;
+        }
+        if (ac)
+        {
+            ac->seen = 1;
+            ac->accessible = 0;
+            ac->same_lan = 1;
+        }
+        return;
+    }
+
     memcpy(out->dst_mac, cfg->gateway_mac, 6);
+    if (ac)
+    {
+        ac->seen = 1;
+        ac->same_lan = 0;
+        ac->accessible = 1;
+        memcpy(ac->mac, cfg->gateway_mac, 6);
+    }
+}
+
+
+
+void syn_init(eth_hdr_t *out, const syn_scan_config_t *cfg, const scan_target_t *target, struct arp_cache_entry_t *ac)
+{
+    eth_init(out);
     memcpy(out->src_mac, cfg->if_mac, 6);
     memcpy(out->ip.src_ip, cfg->if_ipv4, 4);
 
@@ -352,6 +455,7 @@ void syn_init(eth_hdr_t *out, const syn_scan_config_t *cfg, const scan_target_t 
 
     out->ip.tcp.src_port = cfg->src_port;
     out->ip.tcp.dst_port = t.port;
+    syn_set_dst_mac(out, cfg, ac);
     syn_set_id(out);
     sign_packet(out, cfg->seq_key, cfg->seq_key_len);
 }

@@ -12,7 +12,7 @@ CFLAGS ?= -O2 -Wall -Wextra -std=c11
 CPPFLAGS += -I. -I$(NPCAP_ROOT)/Include -Dappendf=strappf
 LDLIBS += -L$(NPCAP_ROOT)/Lib/x64 -lwpcap -liphlpapi -lws2_32 -lcrypto -lbcrypt
 
-SOURCES = main.c logging.c route.c pkt.c str.c pcap_i.c list.c scan.c
+SOURCES = main.c scanner.c ctx.c rx.c tx.c logging.c route.c pkt.c str.c pcap_i.c list.c scan.c rate.c stats.c
 OBJECTS = $(addprefix $(BUILD_DIR)/,$(SOURCES:.c=.o))
 DEPFILES = $(OBJECTS:.o=.d)
 PICKER_INPUTS = $(wildcard picker/*.c picker/*.h picker/crypto/*.c picker/crypto/*.h picker/value/*.c picker/value/*.h) picker/Makefile logging.c str.c

@@ -3,6 +3,7 @@
 #include "value/public.h"
 
 #include <stdlib.h>
+#include <string.h>
 
 int IpPicker_LoadBuckets(IpPicker *picker, const char *json)
 {
@@ -28,7 +29,7 @@ int IpPicker_LoadBuckets(IpPicker *picker, const char *json)
     return 1;
 }
 
-char *IpPicker_DumpBuckets(IpPicker *picker)
+char *IpPicker_DumpBuckets(IpPicker *picker, size_t *len)
 {
     if (picker == NULL || !(picker->flags & IP_PICKER_RESUMABLE))
         return NULL;
@@ -58,5 +59,9 @@ char *IpPicker_DumpBuckets(IpPicker *picker)
 
     char *json = IpPickerValue_ToJson(dict);
     IpPickerValue_Free(dict);
+    if(len)
+    {
+        *len = strlen(json);
+    }
     return json;
 }

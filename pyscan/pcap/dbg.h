@@ -1,3 +1,6 @@
+#ifndef DBG_H
+#define DBG_H
+
 #include <stdio.h>
 #include <string.h>
 #include "logging.h"
@@ -12,21 +15,21 @@ typedef struct {
 
 /* picks the type tag automatically (C11). unsupported types fail to compile */
 #define SYM(var) { #var, _Generic((var),      \
-    int:          SYM_INT,                    \
-    unsigned int: SYM_UINT,                   \
-    double:       SYM_DOUBLE,                 \
+    int:                SYM_INT,              \
+    unsigned int:       SYM_UINT,             \
+    double:             SYM_DOUBLE,           \
     unsigned long long: SYM_ULL,              \
-    char *:       SYM_STR,                    \
-    const char *: SYM_STR), &(var) }
+    char *:             SYM_STR,              \
+    const char *:       SYM_STR), &(var) }
 
 #ifndef DBGBRK
 
-/* release build: does nothing, the casts just silence unused warnings */
-#define debug_brk(syms, n) ((void)(syms), (void)(n))
+/* release build: compiles completely out */
+#define breakpoint(...) ((void)0)
 
 #else
 
-static void print_symbol(const Symbol *s)
+static inline void print_symbol(const Symbol *s)
 {
     printf("%s = ", s->name);
     switch (s->type) {
@@ -47,7 +50,7 @@ static void print_symbol(const Symbol *s)
     }
 }
 
-static const Symbol *find_symbol(const Symbol *syms, size_t n, const char *name)
+static inline const Symbol *find_symbol(const Symbol *syms, size_t n, const char *name)
 {
     for (size_t i = 0; i < n; i++)
         if (strcmp(syms[i].name, name) == 0)
@@ -55,7 +58,7 @@ static const Symbol *find_symbol(const Symbol *syms, size_t n, const char *name)
     return NULL;
 }
 
-void debug_brk(const Symbol *syms, size_t n)
+static inline void debug_brk(const Symbol *syms, size_t n)
 {
     enum log_level old_log_level = log_set_off();
     char line[128];
@@ -89,4 +92,13 @@ void debug_brk(const Symbol *syms, size_t n)
     log_set_level(old_log_level);
 }
 
-#endif /* DEBUG */
+/* supports both breakpoint(SYM(a), SYM(b)) and empty breakpoint() */
+#define breakpoint(...) do {                                           \
+    Symbol _syms[] = { __VA_ARGS__ __VA_OPT__(,) { NULL, 0, NULL } };  \
+    size_t _n = (sizeof(_syms) / sizeof(_syms[0])) - 1;                \
+    debug_brk(_syms, _n);                                              \
+} while (0)
+
+#endif /* DBGBRK */
+
+#endif /* DBG_H */
