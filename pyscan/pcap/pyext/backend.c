@@ -10,7 +10,6 @@
 #include "../list.h"
 #include "../logging.h"
 #include "../pcap_i.h"
-#include "../picker/init.h"
 #include "../picker/picker.h"
 #include "../route.h"
 #include "../scan.h"
@@ -33,7 +32,7 @@ typedef struct {
     scan_target_list_t open;
     scan_target_list_t alive;
     SynScannerHashSet *seen;
-    IpPicker *picker;
+    picker_t picker;
     char *cidr;
     struct route_t route;
     syn_scan_config_t cfg;
@@ -122,27 +121,26 @@ static DWORD WINAPI transmit_worker(LPVOID arg)
     uint64_t start_ms = GetTickCount64();
     uint64_t sent = 0;
     while (WaitForSingleObject(s->tx_stop, 0) != WAIT_OBJECT_0) {
-        Ipv4 ip = 0;
-        if (!IpPicker_Pick(s->picker, &ip, NULL)) {
+        ipv4_t ip = 0;
+        uint16_t port = 0;
+        if (picker_pick(&s->picker, &ip, &port) != PICKER_OK) {
             scanner_quit(s, QUIT_POOL_EXHAUSTED);
             break;
         }
-        for (uint32_t i = 0; i < s->ports.len; ++i) {
-            if (WaitForSingleObject(s->tx_stop, 0) == WAIT_OBJECT_0) break;
-            struct arp_cache_entry_t arp_entry = {0};
-            if (send_pkt(handle, &s->cfg, ip, s->ports.items[i], &arp_entry) != 0) {
-                scanner_quit(s, QUIT_TX_ERROR);
-                pcap_close(handle);
-                return 1;
-            }
-            ++sent;
-            AcquireSRWLockExclusive(&s->lock);
-            s->total_packets = (int)sent;
-            ReleaseSRWLockExclusive(&s->lock);
-            uint64_t due = start_ms + (sent * 1000ULL) / s->pps;
-            uint64_t now = GetTickCount64();
-            if (due > now) Sleep((DWORD)(due - now));
+        if (WaitForSingleObject(s->tx_stop, 0) == WAIT_OBJECT_0) break;
+        struct arp_cache_entry_t arp_entry = {0};
+        if (send_pkt(handle, &s->cfg, ip, port, &arp_entry) != 0) {
+            scanner_quit(s, QUIT_TX_ERROR);
+            pcap_close(handle);
+            return 1;
         }
+        ++sent;
+        AcquireSRWLockExclusive(&s->lock);
+        s->total_packets = (int)sent;
+        ReleaseSRWLockExclusive(&s->lock);
+        uint64_t due = start_ms + (sent * 1000ULL) / s->pps;
+        uint64_t now = GetTickCount64();
+        if (due > now) Sleep((DWORD)(due - now));
     }
     pcap_close(handle);
     if (WaitForSingleObject(s->quit_event, 0) != WAIT_OBJECT_0)
@@ -186,11 +184,12 @@ __declspec(dllexport) Scanner *syn_scanner_start(
     for (uint32_t i = 0; i < port_count; ++i) {
         if (!ports[i] || u16_list_push(&ports_ptr, ports[i]) != 0) goto fail;
     }
-    s->picker = IpPicker_Initialize(s->cidr, bucket_width, cooldown_ms,
-        s->ports.items, s->ports.len, NULL,
-        exclude_private ? IP_PICKER_EXCLUDE_PRIVATE_RANGES : IP_PICKER_NONE,
-        NULL, NULL);
-    if (!s->picker) goto fail;
+    if (picker_set_cidr(&s->picker, s->cidr) != PICKER_OK ||
+        picker_set_bucket_width(&s->picker, bucket_width) != PICKER_OK ||
+        picker_set_cooldown(&s->picker, cooldown_ms) != PICKER_OK ||
+        picker_set_ports(&s->picker, s->ports.items, s->ports.len) != PICKER_OK ||
+        picker_set_flags(&s->picker, exclude_private ? PICKER_EXCLUDE_PRIVATE_RANGES : PICKER_FLAG_NONE) != PICKER_OK ||
+        picker_init(&s->picker) != PICKER_OK) goto fail;
     if (list_inits(&s->open, 64) != 0 || list_inits(&s->alive, 64) != 0) goto fail;
     s->seen = SynScannerHashSet_New(65535);
     s->rx_stop = CreateEvent(NULL, TRUE, FALSE, NULL);
@@ -220,7 +219,7 @@ fail:
     list_frees(&s->alive);
     u16_list_frees(&s->ports);
     SynScannerHashSet_Free(s->seen);
-    IpPicker_Finalize(s->picker);
+    picker_clear(&s->picker);
     free(s->cidr);
     free(s->key);
     free(s);
@@ -287,7 +286,7 @@ __declspec(dllexport) void syn_scanner_free(Scanner *s)
     list_frees(&s->alive);
     u16_list_frees(&s->ports);
     SynScannerHashSet_Free(s->seen);
-    IpPicker_Finalize(s->picker);
+    picker_clear(&s->picker);
     free(s->cidr);
     free(s->key);
     free(s);
