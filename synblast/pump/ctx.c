@@ -86,8 +86,17 @@ const char *syn_ctx_quit_reason_to_string(syn_scan_quit_reason_t reason)
         case SYN_SCAN_QUIT_CTRL_C:        return "SYN_SCAN_QUIT_CTRL_C";
         case SYN_SCAN_QUIT_PICKER_ERROR_OCCURED: return "SYN_SCAN_QUIT_PICKER_ERROR_OCCURED";
         case SYN_SCAN_QUIT_TX_FINISHED:   return "SYN_SCAN_QUIT_TX_FINISHED";
+        case SYN_SCAN_QUIT_REQUESTED:     return "SYN_SCAN_QUIT_REQUESTED";
         default:                          return "SYN_SCAN_QUIT_UNKNOWN";
     }
+}
+
+static uint32_t syn_scan_open_count(syn_scan_ctx_t *ctx)
+{
+    AcquireSRWLockShared(&ctx->open_popper_lock);
+    uint32_t count = ctx->open.len;
+    ReleaseSRWLockShared(&ctx->open_popper_lock);
+    return count;
 }
 
 void syn_scan_debug_shell(syn_scan_ctx_t *ctx)
@@ -133,7 +142,7 @@ void syn_scan_debug_shell(syn_scan_ctx_t *ctx)
                 printf("tx=%llu  rx=%llu  open=%u  alive=%u\n",
                        (unsigned long long)atomic_load_explicit(&ctx->stats.tx, memory_order_relaxed),
                        (unsigned long long)atomic_load_explicit(&ctx->stats.rx, memory_order_relaxed),
-                       ctx->open.len, ctx->alive.len);
+                       syn_scan_open_count(ctx), ctx->alive.len);
             } else if (strcmp(arg, "all") == 0) {
                 printf("tx_stop=%s  txth=%s\n", EV_STR(ctx->tx_stop), EV_STR(ctx->txth));
                 printf("rx_stop=%s  rxth=%s\n", EV_STR(ctx->rx_stop), EV_STR(ctx->rxth));
@@ -144,7 +153,7 @@ void syn_scan_debug_shell(syn_scan_ctx_t *ctx)
                 printf("tx=%llu  rx=%llu  open=%u  alive=%u\n",
                        (unsigned long long)atomic_load_explicit(&ctx->stats.tx, memory_order_relaxed),
                        (unsigned long long)atomic_load_explicit(&ctx->stats.rx, memory_order_relaxed),
-                       ctx->open.len, ctx->alive.len);
+                       syn_scan_open_count(ctx), ctx->alive.len);
             } else {
                 printf("Unknown target '%s' (use: tx, rx, quit, stats, all)\n", arg);
             }
@@ -213,6 +222,57 @@ int syn_scan_wait(syn_scan_ctx_t *ctx, SynScanWaitableComponent component, DWORD
         default:
             return 1;
     }
+}
+
+typedef struct {
+    syn_scan_ctx_t *ctx;
+    SynScanWaitableComponent component;
+    DWORD quit_timeout;
+    DWORD tx_timeout;
+    DWORD rx_timeout;
+    DWORD replies_wait_ms;
+} syn_scan_wait_args_t;
+
+static DWORD WINAPI syn_scan_wait_worker(LPVOID user_data)
+{
+    syn_scan_wait_args_t *args = (syn_scan_wait_args_t *)user_data;
+    if (!args)
+        return 1;
+
+    int rc = syn_scan_wait(args->ctx, args->component,
+                           args->quit_timeout, args->tx_timeout,
+                           args->rx_timeout, args->replies_wait_ms);
+    free(args);
+    return (DWORD)rc;
+}
+
+HANDLE syn_scan_wait_async(syn_scan_ctx_t *ctx,
+                           SynScanWaitableComponent component,
+                           DWORD quit_timeout,
+                           DWORD tx_timeout,
+                           DWORD rx_timeout,
+                           DWORD replies_wait_ms)
+{
+    if (!ctx)
+        return NULL;
+
+    syn_scan_wait_args_t *args = (syn_scan_wait_args_t *)malloc(sizeof(*args));
+    if (!args)
+        return NULL;
+
+    *args = (syn_scan_wait_args_t){
+        .ctx = ctx,
+        .component = component,
+        .quit_timeout = quit_timeout,
+        .tx_timeout = tx_timeout,
+        .rx_timeout = rx_timeout,
+        .replies_wait_ms = replies_wait_ms
+    };
+
+    HANDLE thread = CreateThread(NULL, 0, syn_scan_wait_worker, args, 0, NULL);
+    if (!thread)
+        free(args);
+    return thread;
 }
 
 int syn_ctx_sprintf(const syn_scan_ctx_t *ctx, char *out, uint32_t cap)
@@ -329,6 +389,7 @@ uint32_t render_open_ports_buf(syn_scan_ctx_t *ctx, char *out, uint32_t cap)
     uint32_t offset = 0;
     out[0] = '\0';
 
+    AcquireSRWLockExclusive(&ctx->open_popper_lock);
     const scan_target_t *res = stl_getlast(&ctx->open);
     while (res != NULL) {
         char ip_str[INET_ADDRSTRLEN] = {0};
@@ -345,6 +406,7 @@ uint32_t render_open_ports_buf(syn_scan_ctx_t *ctx, char *out, uint32_t cap)
             break;
         --res;
     }
+    ReleaseSRWLockExclusive(&ctx->open_popper_lock);
 
     return offset;
 }
@@ -354,13 +416,27 @@ char *scanner_ext_render_open_ports(syn_scan_ctx_t *ctx)
     if (ctx == NULL)
         return NULL;
 
+    AcquireSRWLockShared(&ctx->open_popper_lock);
     uint32_t cap = ctx->open.len * 32u + 1u;
+    ReleaseSRWLockShared(&ctx->open_popper_lock);
     char *out = (char *)malloc(cap);
     if (out == NULL)
         return NULL;
     render_open_ports_buf(ctx, out, cap);
     return out;
 }
+
+int syn_scan_pop(syn_scan_ctx_t *ctx, scan_target_t *out)
+{
+    if (ctx == NULL || out == NULL)
+        return 1;
+
+    AcquireSRWLockExclusive(&ctx->open_popper_lock);
+    int result = stl_pop(&ctx->open, out);
+    ReleaseSRWLockExclusive(&ctx->open_popper_lock);
+    return result;
+}
+
 void syn_scan_settings_init(syn_scan_settings_t *settings, uint32_t pps,
                             uint32_t tick_ms)
 {
@@ -372,6 +448,8 @@ void syn_scan_settings_init(syn_scan_settings_t *settings, uint32_t pps,
     settings->stat_dashboard = 0;
     settings->stat_update_interval_ms = 100;
     settings->tx_batch_pkts = 4096;
+    settings->open_target_cb = NULL;
+    settings->ot_cb_userdata = NULL;
 }
 
 int syn_scan_init_ctx(syn_scan_ctx_t *ctx, const struct picker_settings *picker_cfg, const syn_scan_options_t *cfg, const syn_scan_settings_t *settings)
@@ -387,6 +465,10 @@ int syn_scan_init_ctx(syn_scan_ctx_t *ctx, const struct picker_settings *picker_
     ctx->settings = *settings;
     ctx->stats    = syn_scan_stat_init();
     InitializeSRWLock(&ctx->lock);
+    InitializeSRWLock(&ctx->open_popper_lock);
+    InitializeConditionVariable(&ctx->open_target_found);
+    ctx->open_target_cb = settings->open_target_cb;
+    ctx->ot_cb_userdata = settings->ot_cb_userdata;
 
     //picker_set_bucket_width(&ctx->picker, picker_cfg->bucket_width);
     // commented this out because the picker has algo to populate them automatically...
@@ -493,7 +575,9 @@ int syn_scan_init_ctx_flat(
     uint32_t stat_update_interval_ms,
     uint32_t tx_batch_pkts,
     picker_beol_cb_t beol_cb,
-    void *beol_userdata)
+    void *beol_userdata,
+    syn_scan_open_target_cb_t open_target_cb,
+    void *ot_cb_userdata)
 {
     if (!ctx || !cidr || !ports || !key || key_len == 0)
         return 1;
@@ -523,6 +607,8 @@ int syn_scan_init_ctx_flat(
     settings.stat_dashboard = stat_dashboard != 0;
     settings.stat_update_interval_ms = stat_update_interval_ms;
     settings.tx_batch_pkts = tx_batch_pkts;
+    settings.open_target_cb = open_target_cb;
+    settings.ot_cb_userdata = ot_cb_userdata;
 
     int rc = syn_scan_init_ctx(ctx, &picker_cfg, &packet_cfg, &settings);
     portlist_clear(&port_list);

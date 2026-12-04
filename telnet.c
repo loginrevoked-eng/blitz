@@ -1,5 +1,6 @@
 #include "telnet.h"
 #include "synblast/logging/logging.h"
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -63,6 +64,13 @@ static void on_handle_close(uv_handle_t *handle) {
     ts->active_handles--;
     if (ts->active_handles == 0) {
         telnet_free_rconfig(ts);
+        if (ts->on_freed) {
+            telnet_task_freed_cb on_freed = ts->on_freed;
+            void *freed_userdata = ts->freed_userdata;
+            size_t accounted_bytes = ts->accounted_bytes;
+            ts->on_freed = NULL;
+            on_freed(freed_userdata, accounted_bytes);
+        }
         if (ts->heap_allocated) {
             free(ts);
         }
@@ -164,7 +172,12 @@ static void on_read(uv_stream_t *stream, ssize_t nread, const uv_buf_t *buf) {
     debug("<< %s", text);
 
     if (match_regex(ts->fail_re, text)) {
-        info_m(1, "%sAuthentication failed on %s:%d%s", ANSI_RED, ts->addr, ts->port, ANSI_RESET);
+        if (ts->on_auth_failure) {
+            ts->on_auth_failure(ts->addr, ts->port, ts->username, ts->password);
+        } else {
+            info_m(1, "%sAuthentication failed on %s:%d%s",
+                   ANSI_RED, ts->addr, ts->port, ANSI_RESET);
+        }
         close_session(ts);
         return;
     }
@@ -183,6 +196,8 @@ static void on_read(uv_stream_t *stream, ssize_t nread, const uv_buf_t *buf) {
             break;
 
         case STATE_SEND_CMD:
+            if (ts->on_auth_success)
+                ts->on_auth_success(ts->addr, ts->port, ts->username, ts->password);
             if (ts->on_login) {
                 ts->on_login(ts->addr, ts->port, ts->username, ts->password);
             }
@@ -232,7 +247,7 @@ void telnet_init(uv_loop_t *loop, telnet_state_t *ts, const telnet_rconfig_t *rc
     const telnet_rconfig_t *cfg = rconfig ? rconfig : &default_rconfig;
 
     ts->phase = STATE_WAIT_USER;
-    ts->addr = addr;
+    snprintf(ts->addr, sizeof(ts->addr), "%s", addr ? addr : "");
     ts->port = port;
     ts->timeout_ms = timeout_ms;
     ts->username = user;
@@ -267,8 +282,14 @@ void telnet_connect(telnet_state_t *ts) {
 void telnet_try_login(uv_loop_t *loop, telnet_state_t *ts, const telnet_rconfig_t *rconfig,
                       const char *addr, int port, uint64_t timeout_ms,
                       const char *user, const char *pass, const char *cmd,
-                      telnet_login_cb on_login) {
+                      telnet_login_cb on_login,
+                      telnet_auth_cb on_auth_failure,
+                      telnet_auth_cb on_auth_success)
+{
+    info_m(1, "starting telnet login attempt on %s:%d with the following pair %s:%s", addr, port, user, pass);
     telnet_init(loop, ts, rconfig, addr, port, timeout_ms, user, pass, cmd, on_login);
+    ts->on_auth_failure = on_auth_failure;
+    ts->on_auth_success = on_auth_success;
     telnet_connect(ts);
 }
 
@@ -278,4 +299,32 @@ telnet_state_t *telnet_task_new(void) {
         ts->heap_allocated = true;
     }
     return ts;
+}
+
+size_t telnet_track_task(telnet_state_t *ts,
+                         telnet_task_freed_cb on_freed,
+                         void *user_data) {
+    if (!ts) return 0;
+
+    size_t bytes = sizeof(*ts);
+    for (int i = 0; i < STATE_COUNT; ++i) {
+        if (ts->phase_re[i]) {
+            PCRE2_SIZE regex_bytes = 0;
+            if (pcre2_pattern_info(ts->phase_re[i], PCRE2_INFO_SIZE,
+                                   &regex_bytes) == 0)
+                bytes += (size_t)regex_bytes;
+        }
+    }
+
+    if (ts->fail_re) {
+        PCRE2_SIZE regex_bytes = 0;
+        if (pcre2_pattern_info(ts->fail_re, PCRE2_INFO_SIZE,
+                               &regex_bytes) == 0)
+            bytes += (size_t)regex_bytes;
+    }
+
+    ts->accounted_bytes = bytes;
+    ts->on_freed = on_freed;
+    ts->freed_userdata = user_data;
+    return bytes;
 }

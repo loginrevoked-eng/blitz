@@ -5,6 +5,7 @@
 #include <synchapi.h>
 #include <windows.h>
 #include <winerror.h>
+#include <string.h>
 
 static int open_rx(SynScanCtx *ctx, pcap_t **out_hndl)
 {
@@ -73,6 +74,19 @@ static bool target_seen(SynScanCtx *ctx, scan_target_t *host)
 static void record_target(SynScanCtx *ctx, scan_target_t *host, pcap_recv_error status)
 {
     bool is_open = (status == PCAP_RECV_OPEN);
+    bool open_added = false;
+    syn_scan_open_target_cb_t open_target_cb = NULL;
+    void *ot_cb_userdata = NULL;
+
+    if (is_open) {
+        AcquireSRWLockExclusive(&ctx->open_popper_lock);
+        scan_target_list_t *open_p = &ctx->open;
+        if (stl_push(&open_p, *host) == 0) {
+            open_added = true;
+            WakeConditionVariable(&ctx->open_target_found);
+        }
+        ReleaseSRWLockExclusive(&ctx->open_popper_lock);
+    }
 
     AcquireSRWLockExclusive(&ctx->lock);
     scan_target_list_t *alive_p = &ctx->alive;
@@ -81,8 +95,8 @@ static void record_target(SynScanCtx *ctx, scan_target_t *host, pcap_recv_error 
 
     if (is_open)
     {
-        scan_target_list_t *open_p = &ctx->open;
-        stl_push(&open_p, *host);
+        open_target_cb = ctx->open_target_cb;
+        ot_cb_userdata = ctx->ot_cb_userdata;
         syn_stat_update_field(&ctx->stats, SYN_SCAN_STAT_OPEN, SYN_SCAN_STAT_INCREMENT);
     }
     else
@@ -90,6 +104,12 @@ static void record_target(SynScanCtx *ctx, scan_target_t *host, pcap_recv_error 
         syn_stat_update_field(&ctx->stats, SYN_SCAN_STAT_CLOSED, SYN_SCAN_STAT_INCREMENT);
     }
     ReleaseSRWLockExclusive(&ctx->lock);
+
+    if (open_added && open_target_cb != NULL) {
+        uint32_t addr;
+        memcpy(&addr, host->ip, sizeof(addr));
+        open_target_cb(addr, host->port, ot_cb_userdata);
+    }
 
     char ip_str[INET_ADDRSTRLEN] = {0};
     inet_ntop(AF_INET, host->ip, ip_str, sizeof(ip_str));

@@ -11,7 +11,7 @@ CPPFLAGS += -I. -Isynblast -Isynblast/picker -I$(NPCAP_ROOT)/Include \
 LDLIBS += -L$(NPCAP_ROOT)/Lib/x64 -lwpcap -liphlpapi -lws2_32 -lcrypto -lbcrypt \
 	$(shell $(PKG_CONFIG) --libs libuv libpcre2-8)
 
-ROOT_OBJECTS = $(BUILD_DIR)/main.o $(BUILD_DIR)/telnet.o
+ROOT_OBJECTS = $(BUILD_DIR)/main.o $(BUILD_DIR)/telnet.o $(BUILD_DIR)/pairs.o
 SYNBLAST_OBJECTS = $(wildcard synblast/build/*.o synblast/build/*/*.o synblast/build/*/*/*.o)
 DEPFILES = $(ROOT_OBJECTS:.o=.d)
 

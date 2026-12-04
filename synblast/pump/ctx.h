@@ -30,6 +30,7 @@ typedef enum {
     SYN_SCAN_QUIT_CTRL_C,
     SYN_SCAN_QUIT_PICKER_ERROR_OCCURED,
     SYN_SCAN_QUIT_TX_FINISHED,
+    SYN_SCAN_QUIT_REQUESTED,
 } syn_scan_quit_reason_t;
 
 typedef enum {
@@ -45,12 +46,17 @@ typedef struct {
     char                  *msg;
 } quit_event_t;
 
+/* addr is passed in network byte order. */
+typedef void (*syn_scan_open_target_cb_t)(uint32_t addr, uint16_t port, void *userdata);
+
 typedef struct {
     uint32_t pps;
     uint32_t tick_ms;
     int stat_dashboard;
     uint32_t stat_update_interval_ms;
     uint32_t tx_batch_pkts;
+    syn_scan_open_target_cb_t open_target_cb;
+    void *ot_cb_userdata;
 } syn_scan_settings_t;
 
 struct picker_settings {
@@ -68,6 +74,10 @@ struct SynScanCtx {
     scan_target_list_t    alive;
     struct arp_cache_t    arp_cache;
     SRWLOCK               lock;
+    SRWLOCK               open_popper_lock;
+    CONDITION_VARIABLE    open_target_found;
+    syn_scan_open_target_cb_t open_target_cb;
+    void                  *ot_cb_userdata;
     HANDLE                tx_stop;
     quit_event_t          quit;
     HANDLE                rx_stop;
@@ -88,8 +98,10 @@ typedef struct SynScanCtx syn_scan_ctx_t;
 void syn_scan_trigger_quit(syn_scan_ctx_t *ctx, syn_scan_quit_reason_t reason, const char *fmt, ...);
 void syn_scan_ctx_clear(syn_scan_ctx_t *ctx);
 int syn_scan_ctx_add_port(syn_scan_ctx_t *ctx, uint16_t port);
+int syn_scan_pop(syn_scan_ctx_t *ctx, scan_target_t *out);
 int syn_scan_init_ctx(syn_scan_ctx_t *ctx, const struct picker_settings *picker_cfg, const syn_scan_options_t *cfg, const syn_scan_settings_t *settings);
 int syn_scan_wait(syn_scan_ctx_t *ctx, SynScanWaitableComponent component, DWORD quit_timeout, DWORD tx_timeout, DWORD rx_timeout, DWORD replies_wait_ms);
+HANDLE syn_scan_wait_async(syn_scan_ctx_t *ctx, SynScanWaitableComponent component, DWORD quit_timeout, DWORD tx_timeout, DWORD rx_timeout, DWORD replies_wait_ms);
 int syn_ctx_sprintf(const syn_scan_ctx_t *ctx, char *out, uint32_t cap);
 const char *syn_ctx_quit_reason_to_string(syn_scan_quit_reason_t reason);
 void picker_settings_init(struct picker_settings *settings, char *cidr,
@@ -115,5 +127,7 @@ int syn_scan_init_ctx_flat(
     uint32_t stat_update_interval_ms,
     uint32_t tx_batch_pkts,
     picker_beol_cb_t beol_cb,
-    void *beol_userdata);
+    void *beol_userdata,
+    syn_scan_open_target_cb_t open_target_cb,
+    void *ot_cb_userdata);
 #endif /* CTX_H */

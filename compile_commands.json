@@ -1,0 +1,74 @@
+[
+  {
+    "directory": "C:/Users/winuser/Desktop/projects/bot",
+    "arguments": [
+      "gcc",
+      "-I.",
+      "-Isynblast",
+      "-Isynblast/picker",
+      "-IC:/npcap-sdk-1.17/Include",
+      "-IC:/msys64/ucrt64/bin/../include",
+      "-O2",
+      "-Wall",
+      "-Wextra",
+      "-std=c11",
+      "-MMD",
+      "-MP",
+      "-MF",
+      "build/main.d",
+      "-c",
+      "main.c",
+      "-o",
+      "build/main.o"
+    ],
+    "file": "C:/Users/winuser/Desktop/projects/bot/main.c"
+  },
+  {
+    "directory": "C:/Users/winuser/Desktop/projects/bot",
+    "arguments": [
+      "gcc",
+      "-I.",
+      "-Isynblast",
+      "-Isynblast/picker",
+      "-IC:/npcap-sdk-1.17/Include",
+      "-IC:/msys64/ucrt64/bin/../include",
+      "-O2",
+      "-Wall",
+      "-Wextra",
+      "-std=c11",
+      "-MMD",
+      "-MP",
+      "-MF",
+      "build/telnet.d",
+      "-c",
+      "telnet.c",
+      "-o",
+      "build/telnet.o"
+    ],
+    "file": "C:/Users/winuser/Desktop/projects/bot/telnet.c"
+  },
+  {
+    "directory": "C:/Users/winuser/Desktop/projects/bot",
+    "arguments": [
+      "gcc",
+      "-I.",
+      "-Isynblast",
+      "-Isynblast/picker",
+      "-IC:/npcap-sdk-1.17/Include",
+      "-IC:/msys64/ucrt64/bin/../include",
+      "-O2",
+      "-Wall",
+      "-Wextra",
+      "-std=c11",
+      "-MMD",
+      "-MP",
+      "-MF",
+      "build/pairs.d",
+      "-c",
+      "pairs.c",
+      "-o",
+      "build/pairs.o"
+    ],
+    "file": "C:/Users/winuser/Desktop/projects/bot/pairs.c"
+  }
+]
