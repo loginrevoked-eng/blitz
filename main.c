@@ -9,6 +9,7 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <uv.h>
+
 struct auth_t {
     char *user;
     char *pswd;
@@ -111,6 +112,7 @@ int telnet_start_tasks(syn_scan_ctx_t *ctx, uv_loop_t *loop, uv_mutex_t *mutex, 
         }
         char addr[32];
         ipv4_repr_u8_4(target.ip, addr, sizeof(addr));
+        info_m(1, "about to start telnet session for %s:%u", addr, target.port);
 
         for (int i = 0; i < auth_pair_count; i++)
         {

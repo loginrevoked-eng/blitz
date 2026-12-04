@@ -164,7 +164,7 @@ static void on_read(uv_stream_t *stream, ssize_t nread, const uv_buf_t *buf) {
     debug("<< %s", text);
 
     if (match_regex(ts->fail_re, text)) {
-        error("%sAuthentication failed on %s:%d%s", ANSI_RED, ts->addr, ts->port, ANSI_RESET);
+        info_m(1, "%sAuthentication failed on %s:%d%s", ANSI_RED, ts->addr, ts->port, ANSI_RESET);
         close_session(ts);
         return;
     }
