@@ -196,7 +196,8 @@ static void on_read(uv_stream_t *stream, ssize_t nread, const uv_buf_t *buf) {
 
     if (match_regex(ts->fail_re, text)) {
         if (ts->on_auth_failure) {
-            ts->on_auth_failure(ts->addr, ts->port, ts->username, ts->password);
+            ts->on_auth_failure(ts->addr, ts->port, ts->username, ts->password,
+                                ts->on_auth_failure_userdata);
         } else {
             info_m(1, "%sAuthentication failed on %s:%d%s",
                    ANSI_RED, ts->addr, ts->port, ANSI_RESET);
@@ -220,7 +221,8 @@ static void on_read(uv_stream_t *stream, ssize_t nread, const uv_buf_t *buf) {
 
         case STATE_SEND_CMD:
             if (ts->on_auth_success)
-                ts->on_auth_success(ts->addr, ts->port, ts->username, ts->password);
+                ts->on_auth_success(ts->addr, ts->port, ts->username, ts->password,
+                                    ts->on_auth_success_userdata);
             if (ts->on_login) {
                 ts->on_login(ts->addr, ts->port, ts->username, ts->password);
             }
@@ -325,12 +327,16 @@ void telnet_try_login(uv_loop_t *loop, telnet_state_t *ts, const telnet_rconfig_
                       const char *user, const char *pass, const char *cmd,
                       telnet_login_cb on_login,
                       telnet_auth_cb on_auth_failure,
-                      telnet_auth_cb on_auth_success)
+                      void *on_auth_failure_userdata,
+                      telnet_auth_cb on_auth_success,
+                      void *on_auth_success_userdata)
 {
     //info_m(1, "starting telnet login attempt on %s:%d with the following pair %s:%s", addr, port, user, pass);
     telnet_init(loop, ts, rconfig, addr, port, timeout_ms, user, pass, cmd, on_login);
     ts->on_auth_failure = on_auth_failure;
+    ts->on_auth_failure_userdata = on_auth_failure_userdata;
     ts->on_auth_success = on_auth_success;
+    ts->on_auth_success_userdata = on_auth_success_userdata;
     telnet_connect(ts);
 }
 

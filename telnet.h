@@ -31,7 +31,8 @@ typedef enum {
 
 typedef void (*telnet_login_cb)(const char *addr, int port, const char *username, const char *password);
 typedef void (*telnet_auth_cb)(const char *addr, int port,
-                               const char *username, const char *password);
+                               const char *username, const char *password,
+                               void *userdata);
 typedef void (*telnet_task_freed_cb)(void *user_data, size_t freed_bytes);
 
 typedef struct {
@@ -65,7 +66,9 @@ typedef struct {
     const char *command;
     telnet_login_cb on_login;
     telnet_auth_cb on_auth_failure;
+    void *on_auth_failure_userdata;
     telnet_auth_cb on_auth_success;
+    void *on_auth_success_userdata;
 } telnet_state_t;
 
 void telnet_init_rconfig(telnet_rconfig_t *cfg,
@@ -89,7 +92,9 @@ void telnet_try_login(uv_loop_t *loop, telnet_state_t *ts, const telnet_rconfig_
                       const char *user, const char *pass, const char *cmd,
                       telnet_login_cb on_login,
                       telnet_auth_cb on_auth_failure,
-                      telnet_auth_cb on_auth_success);
+                      void *on_auth_failure_userdata,
+                      telnet_auth_cb on_auth_success,
+                      void *on_auth_success_userdata);
 
 telnet_state_t *telnet_task_new(void);
 size_t telnet_track_task(telnet_state_t *state,
