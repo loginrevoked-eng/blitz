@@ -1,46 +1,36 @@
 CC = gcc
-CFLAGS = -Wall -Wextra -std=c11 -D_DEFAULT_SOURCE -D_FORTIFY_SOURCE=2 -O1 -g -fno-omit-frame-pointer -fstack-protector-strong -fsanitize=undefined -fsanitize-undefined-trap-on-error
-CPPFLAGS = -I. -Icore -Iconnector -Ipicker -Ipicker/crypto -Itelnet -Idata/value -Idata/hashmap -Idata/hashset -Idata/str -Icmdline -Ilogging -Iutils -Ilibs/libtelnet
-LDLIBS = -lws2_32 -lmswsock -liphlpapi -lbcrypt -lm
+PKG_CONFIG ?= pkg-config
 
-BIN_DIR = bin
+NPCAP_ROOT ?= C:/npcap-sdk-1.17
 BUILD_DIR = build
-CORE = $(BIN_DIR)/core.exe
+TARGET = $(BUILD_DIR)/main.exe
 
-CORE_SRC = \
-	$(wildcard core/*.c) \
-	$(wildcard connector/*.c) \
-	$(wildcard picker/*.c picker/crypto/*.c) \
-	logging/logging.c utils/fs.c \
-	$(filter-out cmdline/main.c,$(wildcard cmdline/*.c)) \
-	data/hashmap/hashmap.c data/hashset/hashset.c data/str/str.c \
-	$(filter-out data/value/test.c data/value/value.c,$(wildcard data/value/*.c)) \
-	telnet/telnet.c telnet/credit.c libs/libtelnet/libtelnet.c
+CFLAGS ?= -O2 -Wall -Wextra -std=c11
+CPPFLAGS += -I. -Isynblast -Isynblast/picker -I$(NPCAP_ROOT)/Include \
+	$(shell $(PKG_CONFIG) --cflags libuv libpcre2-8)
+LDLIBS += -L$(NPCAP_ROOT)/Lib/x64 -lwpcap -liphlpapi -lws2_32 -lcrypto -lbcrypt \
+	$(shell $(PKG_CONFIG) --libs libuv libpcre2-8)
 
-CORE_OBJ = $(patsubst %.c,$(BUILD_DIR)/%.o,$(CORE_SRC))
-CORE_DEP = $(CORE_OBJ:.o=.d)
+ROOT_OBJECTS = $(BUILD_DIR)/main.o $(BUILD_DIR)/telnet.o
+SYNBLAST_OBJECTS = $(wildcard synblast/build/*.o synblast/build/*/*.o synblast/build/*/*/*.o)
+DEPFILES = $(ROOT_OBJECTS:.o=.d)
 
-.DEFAULT_GOAL := all
--include $(CORE_DEP)
+.PHONY: all clean synblast-objects
 
-.PHONY: all core telnet clean
+all: $(TARGET)
 
-all: core
+$(TARGET): $(ROOT_OBJECTS) synblast-objects
+	$(CC) $(ROOT_OBJECTS) $(SYNBLAST_OBJECTS) -o $@ $(LDFLAGS) $(LDLIBS)
 
-core: $(CORE)
-
-telnet:
-	$(MAKE) -C telnet
-
-$(CORE): $(CORE_OBJ) | $(BIN_DIR)
-	$(CC) $(CFLAGS) -o $@ $(CORE_OBJ) $(LDLIBS)
+synblast-objects:
+	$(MAKE) -C synblast CC="$(CC)" CFLAGS="$(CFLAGS)" NPCAP_ROOT="$(NPCAP_ROOT)" all
 
 $(BUILD_DIR)/%.o: %.c
-	@mkdir -p "$(@D)"
-	$(CC) $(CPPFLAGS) $(CFLAGS) -MMD -MP -MF "$(@:.o=.d)" -c "$<" -o "$@"
+	mkdir -p $(dir $@)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -MMD -MP -MF $(@:.o=.d) -c $< -o $@
 
-$(BIN_DIR):
-	@mkdir -p "$@"
+-include $(DEPFILES)
 
 clean:
-	rm -rf $(BUILD_DIR) $(CORE)
+	rm -rf $(BUILD_DIR)
+	$(MAKE) -C synblast clean
