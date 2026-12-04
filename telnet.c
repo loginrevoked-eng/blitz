@@ -9,20 +9,43 @@ typedef struct {
     char data[];
 } telnet_write_req_t;
 
+#define PCRE2_CODE_UNIT_WIDTH 8
+#include <pcre2.h>
+#include <stdio.h>
+#include <stdlib.h>
+
 static pcre2_code *compile_regex(const char *pattern) {
     if (!pattern) return NULL;
+
     int err_num;
     PCRE2_SIZE err_offset;
+
+    /* PCRE2_CASELESS: case-insensitive matching
+     * PCRE2_DOLLAR_ENDONLY: '$' matches ONLY the absolute end of the buffer (ignores trailing \n) */
+    uint32_t options = PCRE2_CASELESS | PCRE2_DOLLAR_ENDONLY;
+
     pcre2_code *re = pcre2_compile(
-        (PCRE2_SPTR)pattern, PCRE2_ZERO_TERMINATED,
-        PCRE2_CASELESS, &err_num, &err_offset, NULL
+        (PCRE2_SPTR)pattern,
+        PCRE2_ZERO_TERMINATED,
+        options,
+        &err_num,
+        &err_offset,
+        NULL
     );
+
     if (!re) {
-        error("Regex compile failed at %zu: %s", err_offset, pattern);
+        PCRE2_UCHAR err_buf[256];
+        pcre2_get_error_message(err_num, err_buf, sizeof(err_buf));
+        error("Regex compile failed (%s) at offset %zu: %s", err_buf, err_offset, pattern);
         exit(1);
     }
+
+    /* Optional JIT optimization (falls back gracefully to standard interpreter if unsupported) */
+    pcre2_jit_compile(re, PCRE2_JIT_COMPLETE);
+
     return re;
 }
+
 
 static bool match_regex(pcre2_code *re, const char *subject) {
     if (!re) return false;
@@ -236,13 +259,31 @@ void telnet_init(uv_loop_t *loop, telnet_state_t *ts, const telnet_rconfig_t *rc
     memset(ts, 0, sizeof(*ts));
     ts->heap_allocated = was_heap;
 
+    /* Compile all patterns with: REG_EXTENDED | REG_ICASE (Do NOT use REG_NEWLINE)
+     * Run on the last ~256 bytes of your buffer AFTER stripping ANSI escape codes & IAC bytes. */
     static const telnet_rconfig_t default_rconfig = {
-        .user_regex = "(user(name)?|login)\\s*:",
-        .pass_regex = "pass(word|code)?\\s*:",
-        .cmd_regex  = "[>#\\$]\\s*$",
-        .quit_regex = "[>#\\$]\\s*$",
-        .fail_regex = "(access denied|login incorrect|auth(entication)? failed)"
+        /* Matches: "login:", "login as:", "Username:", "User ID:", "Account:", "Enter username:"
+         * Anchored to start-of-line + end-of-stream so "Last login: ..." MOTDs never false-trigger. */
+        .user_regex = "(^|[\r\n])[[:space:]]*(enter[[:space:]]+)?(user([[:space:]]*(name|id))?|login([[:space:]]+as)?|account)[[:space:]]*:[[:space:]]*$",
+
+        /* Matches: "Password:", "assword:" (handles dropped first byte), "Passcode:", "PIN:", "Secret:" */
+        .pass_regex = "(^|[\r\n])[[:space:]]*(enter[[:space:]]+)?(p?ass(word|code|phrase)?|pin|secret)[[:space:]]*:[[:space:]]*$",
+
+        /* Matches:
+         * - Cisco / Arista:   "Router>", "Router*#", "Switch(config-if)# "
+         * - Linux / BSD:      "user@host:~$ ", "[root@host /tmp]# ", "admin@pfsense% "
+         * - Juniper Junos:    "admin@junos> ", "admin@junos# "
+         * - Huawei VRP:       "<Huawei>", "[Huawei-GigabitEthernet0/0/1]"
+         * - MikroTik:         "[admin@MikroTik] > " */
+        .cmd_regex  = "(^|[\r\n])[[:space:]]*(\\[?[a-zA-Z0-9._*-]+(@[a-zA-Z0-9._-]+)?([:/~a-zA-Z0-9._()-]+)?\\]?[[:space:]]*[>#\\$%]|<[a-zA-Z0-9._-]+>|\\[[a-zA-Z0-9._~/-]+\\])[[:space:]]*$",
+
+        /* Matches explicit disconnect banners OR dropping back to a parent terminal server shell */
+        .quit_regex = "(^|[\r\n])[[:space:]]*((connection closed|bye|goodbye|logout|logged out|session terminated)[[:space:]]*|(\\[?[a-zA-Z0-9._*-]+(@[a-zA-Z0-9._-]+)?\\]?[[:space:]]*[>#\\$%][[:space:]]*))$",
+
+        /* Matches Cisco, Linux PAM, RADIUS/TACACS+, and embedded RTOS auth errors */
+        .fail_regex = "(^|[\r\n])[[:space:]]*(%?[[:space:]]*(access|permission|auth(entication|orization)?)[[:space:]]+(denied|failed|rejected)|login[[:space:]]+(incorrect|failed|invalid)|bad[[:space:]]+passwords?|invalid[[:space:]]+(user(name)?|pass(word)?|login|credentials))"
     };
+
 
     const telnet_rconfig_t *cfg = rconfig ? rconfig : &default_rconfig;
 
@@ -286,7 +327,7 @@ void telnet_try_login(uv_loop_t *loop, telnet_state_t *ts, const telnet_rconfig_
                       telnet_auth_cb on_auth_failure,
                       telnet_auth_cb on_auth_success)
 {
-    info_m(1, "starting telnet login attempt on %s:%d with the following pair %s:%s", addr, port, user, pass);
+    //info_m(1, "starting telnet login attempt on %s:%d with the following pair %s:%s", addr, port, user, pass);
     telnet_init(loop, ts, rconfig, addr, port, timeout_ms, user, pass, cmd, on_login);
     ts->on_auth_failure = on_auth_failure;
     ts->on_auth_success = on_auth_success;

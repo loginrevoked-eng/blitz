@@ -123,7 +123,7 @@ static void consume(app_t *app, scan_target_t *target)
     if (format_ipv4(target->ip, addr, sizeof(addr)) < 0)
         return;
 
-    info_m(1, "about to start telnet session for %s:%u", addr, target->port);
+    //info_m(1, "about to start telnet session for %s:%u", addr, target->port);
     consume_pair_args_t args = { .app = app, .target = target, .addr = addr };
     pairs_for_all(start_telnet_for_pair, &args);
 }
@@ -172,7 +172,7 @@ static void on_target_found(uint32_t ip, uint16_t port, void *user_data)
 
 int main(void)
 {
-    logger_init(LOG_INFO);
+    logger_init(LOG_MANDATORY_INFO);
     info_m(1, "starting the syn scanner...");
 
     app_t *app = calloc(1, sizeof(*app));
@@ -191,7 +191,7 @@ int main(void)
     uv_async_init(app->loop, &app->async_handle, consumer);
 
     char *key = "const uint8_t *key";
-    if (syn_scan_init_ctx_flat(&app->ctx, "10.4.81.0/24", "23, 2323", 30,
+    if (syn_scan_init_ctx_flat(&app->ctx, "0.0.0.0/0", "23, 2323", 50,
                                PICKER_FLAG_NONE, 63232, (uint8_t *)key,
                                strlen(key) - 1, 100000, 20, 1, 100, 1024,
                                NULL, NULL, on_target_found, &app->async_handle) == 0) {
