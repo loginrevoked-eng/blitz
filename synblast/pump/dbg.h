@@ -3,7 +3,7 @@
 
 #include <stdio.h>
 #include <string.h>
-#include "../logging/logging.h"
+#include "../scanlogger/scanlogger.h"
 
 typedef enum { SYM_INT, SYM_UINT, SYM_DOUBLE, SYM_STR, SYM_ULL } SymType;
 
@@ -60,7 +60,7 @@ static inline const Symbol *find_symbol(const Symbol *syms, size_t n, const char
 
 static inline void debug_brk(const Symbol *syms, size_t n)
 {
-    enum log_level old_log_level = log_set_off();
+    enum scan_logger_level old_log_level = scan_logger_set_off();
     char line[128];
 
     for (;;) {
@@ -89,7 +89,7 @@ static inline void debug_brk(const Symbol *syms, size_t n)
         else
             printf("unknown symbol: '%s'\n", line);
     }
-    log_set_level(old_log_level);
+    scan_logger_set_level(old_log_level);
 }
 
 /* supports both breakpoint(SYM(a), SYM(b)) and empty breakpoint() */

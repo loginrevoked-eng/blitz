@@ -1,12 +1,11 @@
-#include "logging.h"
-#include <stdio.h>
+#include "scanlogger.h"
+
+#include <stdlib.h>
 #include <synchapi.h>
 #include <time.h>
-#include <stdlib.h>
 #include <windows.h>
 
-
-static enum log_level current_level = LOG_INFO;
+static enum scan_logger_level current_level = SCAN_LOGGER_INFO;
 static SRWLOCK log_lock = SRWLOCK_INIT;
 static FILE *log_file;
 
@@ -19,39 +18,43 @@ static const char *level_names[] = {
     "MANDATORY_INFO"
 };
 
-enum log_level log_set_off(void)
+enum scan_logger_level scan_logger_set_off(void)
 {
     AcquireSRWLockExclusive(&log_lock);
-    enum log_level p = current_level;
-    current_level = LOG_OFF;
+    enum scan_logger_level previous = current_level;
+    current_level = SCAN_LOGGER_OFF;
     ReleaseSRWLockExclusive(&log_lock);
-    return p;
+    return previous;
 }
 
-void log_set_level(enum log_level level) {
+void scan_logger_set_level(enum scan_logger_level level)
+{
     AcquireSRWLockExclusive(&log_lock);
     current_level = level;
     ReleaseSRWLockExclusive(&log_lock);
 }
 
-enum log_level log_get_level(void) {
+enum scan_logger_level scan_logger_get_level(void)
+{
     AcquireSRWLockShared(&log_lock);
-    enum log_level level = current_level;
+    enum scan_logger_level level = current_level;
     ReleaseSRWLockShared(&log_lock);
     return level;
 }
 
-void logging_set_file(FILE *file)
+void scan_logger_set_file(FILE *file)
 {
     AcquireSRWLockExclusive(&log_lock);
     log_file = file;
     ReleaseSRWLockExclusive(&log_lock);
 }
 
-static void __log(enum log_level level, const char *fmt, va_list args, int include_level, int endl, int include_stamp)
+static void scan_logger_vwrite(enum scan_logger_level level, const char *fmt,
+                               va_list args, int include_level, int endl,
+                               int include_stamp)
 {
     AcquireSRWLockExclusive(&log_lock);
-    if (level < current_level || level >= LOG_OFF) {
+    if (level < current_level || level >= SCAN_LOGGER_OFF) {
         ReleaseSRWLockExclusive(&log_lock);
         return;
     }
@@ -64,18 +67,18 @@ static void __log(enum log_level level, const char *fmt, va_list args, int inclu
     strftime(time_buf, sizeof(time_buf), "%Y-%m-%d %H:%M:%S", &tm_info);
 
     FILE *stream = log_file != NULL ? log_file : stdout;
-
-    if(include_stamp) fprintf(stream, "[%s] ", time_buf);
-    if (include_level) {
+    if (include_stamp)
+        fprintf(stream, "[%s] ", time_buf);
+    if (include_level)
         fprintf(stream, "[%-5s] ", level_names[level]);
-    }
     vfprintf(stream, fmt, args);
-    if(endl) fprintf(stream, "\n");
+    if (endl)
+        fputc('\n', stream);
     fflush(stream);
     ReleaseSRWLockExclusive(&log_lock);
 }
 
-int enable_ansi(void)
+int scan_logger_enable_ansi(void)
 {
     static const DWORD streams[] = { STD_OUTPUT_HANDLE, STD_ERROR_HANDLE };
     int enabled = 0;
@@ -92,70 +95,73 @@ int enable_ansi(void)
     return enabled;
 }
 
-void logger_init(enum log_level lv)
+void scan_logger_init(enum scan_logger_level level)
 {
-    enable_ansi();
-    log_set_level(lv);
-    //InitializeSRWLock(&log_lock);
+    scan_logger_enable_ansi();
+    scan_logger_set_level(level);
 }
 
-void debug(const char *fmt, ...) {
-    va_list args;
-    va_start(args, fmt);
-    __log(LOG_DEBUG, fmt, args, 1, 1, 1);
-    va_end(args);
-}
-
-void log_msg(const char *fmt, ...)
+void scan_logger_debug(const char *fmt, ...)
 {
     va_list args;
     va_start(args, fmt);
-    __log(LOG_INFO, fmt, args, 0, 0, 0);
+    scan_logger_vwrite(SCAN_LOGGER_DEBUG, fmt, args, 1, 1, 1);
     va_end(args);
 }
 
-void info(const char *fmt, ...) {
-    va_list args;
-    va_start(args, fmt);
-    __log(LOG_INFO, fmt, args, 1, 1, 1);
-    va_end(args);
-}
-
-void info_m(int endl, const char *fmt, ...)
+void scan_logger_log(const char *fmt, ...)
 {
     va_list args;
     va_start(args, fmt);
-    __log(LOG_MANDATORY_INFO, fmt, args, 0, endl, 0);
+    scan_logger_vwrite(SCAN_LOGGER_INFO, fmt, args, 0, 0, 0);
     va_end(args);
 }
 
-void warn(const char *fmt, ...) {
-    va_list args;
-    va_start(args, fmt);
-    __log(LOG_WARN, fmt, args, 1, 1, 1);
-    va_end(args);
-}
-
-void error(const char *fmt, ...) {
-    va_list args;
-    va_start(args, fmt);
-    __log(LOG_ERROR, fmt, args, 1, 1, 1);
-    va_end(args);
-}
-
-void fatal(const char *fmt, ...) {
-    va_list args;
-    va_start(args, fmt);
-    __log(LOG_FATAL, fmt, args, 1, 1, 1);
-    va_end(args);
-}
-
-
-void panic(int err, const char *fmt, ...)
+void scan_logger_info(const char *fmt, ...)
 {
     va_list args;
     va_start(args, fmt);
-    __log(LOG_FATAL, fmt, args, 1, 1, 1);
+    scan_logger_vwrite(SCAN_LOGGER_INFO, fmt, args, 1, 1, 1);
+    va_end(args);
+}
+
+void scan_logger_info_m(int endl, const char *fmt, ...)
+{
+    va_list args;
+    va_start(args, fmt);
+    scan_logger_vwrite(SCAN_LOGGER_MANDATORY_INFO, fmt, args, 0, endl, 0);
+    va_end(args);
+}
+
+void scan_logger_warn(const char *fmt, ...)
+{
+    va_list args;
+    va_start(args, fmt);
+    scan_logger_vwrite(SCAN_LOGGER_WARN, fmt, args, 1, 1, 1);
+    va_end(args);
+}
+
+void scan_logger_error(const char *fmt, ...)
+{
+    va_list args;
+    va_start(args, fmt);
+    scan_logger_vwrite(SCAN_LOGGER_ERROR, fmt, args, 1, 1, 1);
+    va_end(args);
+}
+
+void scan_logger_fatal(const char *fmt, ...)
+{
+    va_list args;
+    va_start(args, fmt);
+    scan_logger_vwrite(SCAN_LOGGER_FATAL, fmt, args, 1, 1, 1);
+    va_end(args);
+}
+
+void scan_logger_panic(int err, const char *fmt, ...)
+{
+    va_list args;
+    va_start(args, fmt);
+    scan_logger_vwrite(SCAN_LOGGER_FATAL, fmt, args, 1, 1, 1);
     va_end(args);
     exit(err);
 }

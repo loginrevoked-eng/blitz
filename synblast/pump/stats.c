@@ -79,7 +79,7 @@ static char *stats_format_new(const SynScanCtx *ctx, int prose)
     return out;
 }
 
-int syn_stats_one_liner(SynScanCtx *ctx, char *out, uint32_t cap)
+int syn_scan_format_stats(SynScanCtx *ctx, char *out, uint32_t cap)
 {
     return stats_format(ctx, out, cap, 0);
 }

@@ -40,7 +40,7 @@ void syn_stat_set_field(SynScanStats *stats, SynScanStatsFileds field, uint64_t 
 void syn_stat_update_field(SynScanStats *stats, SynScanStatsFileds field, SynScanStatUpdateType type);
 
 /* Return snprintf's required character count (excluding NUL), or -1 on error. */
-int syn_stats_one_liner(SynScanCtx *ctx, char *out, uint32_t cap);
+int syn_scan_format_stats(SynScanCtx *ctx, char *out, uint32_t cap);
 int syn_stats_summary_prose(const SynScanCtx *ctx, char *out, uint32_t cap);
 /* Heap-allocated variants; caller owns the returned string and must free it. */
 char *syn_stats_one_liner_new(const SynScanCtx *ctx);

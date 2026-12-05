@@ -1,0 +1,287 @@
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <uv.h>              /* same order as before: uv.h ahead of luatcp.h / lua headers */
+
+#include "luatcp.h"
+#include "lua/include/lauxlib.h"
+#include "lua/include/lualib.h"
+
+#include "script.h"
+#include "fs.h"
+#include "logger/logger.h"
+
+typedef struct {
+    char *name;
+    int portrule_ref;
+    int action_ref;
+} script_export_t;
+
+typedef struct {
+    script_export_t *exports;
+    uint32_t len;
+    uint32_t cap;
+} script_export_list_t;
+
+struct script_engine {
+    lua_State *L;
+    script_export_list_t scripts;
+    unsigned op_timeout_ms;     /* per connect/read/write */
+    se_error_t last_error;
+};
+
+/* context of one running action */
+typedef struct {
+    script_engine_t *s;
+    char ip[48];
+    uint16_t port;
+    uint32_t script;
+    script_done_fn done;
+    void *done_ud;
+} action_t;
+
+static void report_error(script_engine_t *s, lua_State *co, const char *what) {
+    const char *msg = lua_tostring(co, -1);
+    luaL_traceback(s->L, co, msg ? msg : "(error object is not a string)", 0);
+    core_logger_error("[%s] %s", what, lua_tostring(s->L, -1));
+    lua_pop(s->L, 1);
+}
+
+const char *se_error_name(se_error_t error) {
+    static const char *const names[] = {
+        "SE_ERROR_NONE",
+        "SE_ERROR_INVALID_ARGUMENT",
+        "SE_ERROR_OUT_OF_MEMORY",
+        "SE_ERROR_FILE_READ",
+        "SE_ERROR_PATH_TOO_LONG",
+        "SE_ERROR_LUA_COMPILE",
+        "SE_ERROR_LUA_RUNTIME",
+        "SE_ERROR_INVALID_EXPORTS",
+        "SE_ERROR_ACTION_START"
+    };
+    return (unsigned)error < sizeof(names) / sizeof(names[0]) ? names[error] : "SE_ERROR_UNKNOWN";
+}
+
+const char *se_error_to_string(se_error_t error) {
+    static const char *const messages[] = {
+        "no error",
+        "invalid script engine or argument",
+        "out of memory",
+        "could not read script file",
+        "script path is too long",
+        "Lua could not compile the script",
+        "script raised an error while loading",
+        "script must return a table with portrule and action functions",
+        "could not start script action"
+    };
+    return (unsigned)error < sizeof(messages) / sizeof(messages[0]) ? messages[error] : "unknown script error";
+}
+
+static void set_last_error(script_engine_t *s, se_error_t error) {
+    if (s) s->last_error = error;
+}
+
+/* ---- lifetime ---- */
+
+script_engine_t *script_engine_new(unsigned op_timeout_ms) {
+    script_engine_t *s = calloc(1, sizeof *s);
+    if (!s) {
+        core_logger_error("out of memory");
+        return NULL;
+    }
+    s->op_timeout_ms = op_timeout_ms;
+    s->last_error = SE_ERROR_NONE;
+
+    s->L = luaL_newstate();
+    if (!s->L) {
+        core_logger_error("cannot create Lua state: out of memory");
+        free(s);
+        return NULL;
+    }
+    luaL_openlibs(s->L);
+    luatcp_add_module(s->L, "tcp");
+    return s;
+}
+
+void script_engine_free(script_engine_t *s) {
+    if (!s) return;
+    if (s->L) lua_close(s->L);
+    for (uint32_t i = 0; i < s->scripts.len; i++) free(s->scripts.exports[i].name);
+    free(s->scripts.exports);
+    free(s);
+}
+
+se_error_t script_engine_last_error(const script_engine_t *s) {
+    return s ? s->last_error : SE_ERROR_INVALID_ARGUMENT;
+}
+
+/* ---- loading ---- */
+
+int script_load(script_engine_t *s, const char *path) {
+    if (!s || !s->L || !path) {
+        set_last_error(s, SE_ERROR_INVALID_ARGUMENT);
+        return 0;
+    }
+    set_last_error(s, SE_ERROR_NONE);
+    lua_State *L = s->L;
+    script_export_list_t *list = &s->scripts;
+
+    char *source = NULL;
+    size_t source_len = 0;
+    if (!fs_read_file(path, &source, &source_len)) {
+        core_logger_error("cannot read script: %s", path);
+        set_last_error(s, SE_ERROR_FILE_READ);
+        return 0;
+    }
+
+    size_t path_len = strlen(path);
+    if (path_len > SIZE_MAX - 2) {
+        free(source);
+        core_logger_error("script path is too long");
+        set_last_error(s, SE_ERROR_PATH_TOO_LONG);
+        return 0;
+    }
+    char *chunk_name = malloc(path_len + 2);
+    if (!chunk_name) {
+        free(source);
+        core_logger_error("out of memory");
+        set_last_error(s, SE_ERROR_OUT_OF_MEMORY);
+        return 0;
+    }
+    chunk_name[0] = '@';
+    memcpy(chunk_name + 1, path, path_len + 1);
+    int load_status = luaL_loadbuffer(L, source, source_len, chunk_name);
+    free(chunk_name);
+    free(source);
+
+    if (load_status != LUA_OK) {
+        core_logger_error("%s", lua_tostring(L, -1));
+        lua_pop(L, 1);
+        set_last_error(s, SE_ERROR_LUA_COMPILE);
+        return 0;
+    }
+    if (lua_pcall(L, 0, 1, 0) != LUA_OK) {
+        core_logger_error("%s", lua_tostring(L, -1));
+        lua_pop(L, 1);
+        set_last_error(s, SE_ERROR_LUA_RUNTIME);
+        return 0;
+    }
+    if (!lua_istable(L, -1)) goto bad;
+    if (lua_getfield(L, -1, "portrule") != LUA_TFUNCTION) { lua_pop(L, 1); goto bad; }
+    if (lua_getfield(L, -2, "action") != LUA_TFUNCTION) { lua_pop(L, 2); goto bad; }
+
+    if (list->len == list->cap) {
+        uint32_t cap = list->cap ? list->cap * 2 : 8;
+        script_export_t *n = realloc(list->exports, cap * sizeof *n);
+        if (!n) { lua_pop(L, 3); set_last_error(s, SE_ERROR_OUT_OF_MEMORY); return 0; }
+        list->exports = n;
+        list->cap = cap;
+    }
+
+    const char *slash = strrchr(path, '/');
+    const char *back = strrchr(path, '\\');
+    if (back && (!slash || back > slash)) slash = back;
+    script_export_t *e = &list->exports[list->len];
+    e->name = strdup(slash ? slash + 1 : path);
+    if (!e->name) { lua_pop(L, 3); set_last_error(s, SE_ERROR_OUT_OF_MEMORY); return 0; }
+    e->action_ref = luaL_ref(L, LUA_REGISTRYINDEX);
+    e->portrule_ref = luaL_ref(L, LUA_REGISTRYINDEX);
+    lua_pop(L, 1);
+    list->len++;
+    set_last_error(s, SE_ERROR_NONE);
+    return 1;
+
+bad:
+    core_logger_error("%s: must return { portrule = function, action = function }", path);
+    lua_pop(L, 1);
+    set_last_error(s, SE_ERROR_INVALID_EXPORTS);
+    return 0;
+}
+
+uint32_t script_count(const script_engine_t *s) {
+    return s->scripts.len;
+}
+
+/* ---- scheduling ---- */
+
+int script_matches(script_engine_t *s, uint32_t index, uint16_t port) {
+    if (!s || !s->L || index >= s->scripts.len) {
+        set_last_error(s, SE_ERROR_INVALID_ARGUMENT);
+        return 0;
+    }
+    set_last_error(s, SE_ERROR_NONE);
+    lua_State *L = s->L;
+    const script_export_t *e = &s->scripts.exports[index];
+
+    lua_rawgeti(L, LUA_REGISTRYINDEX, e->portrule_ref);
+    lua_pushinteger(L, port);
+    if (lua_pcall(L, 1, 1, 0) != LUA_OK) {
+        const char *msg = lua_tostring(L, -1);
+        core_logger_error("[%s] portrule: %s", e->name, msg ? msg : "(error)");
+        lua_pop(L, 1);
+        set_last_error(s, SE_ERROR_LUA_RUNTIME);
+        return 0;
+    }
+    int yes = lua_toboolean(L, -1);
+    lua_pop(L, 1);
+    return yes;
+}
+
+static void on_action_done(lua_State *co, int status, int nres, void *ud) {
+    action_t *a = ud;
+    script_engine_t *s = a->s;
+    const char *name = s->scripts.exports[a->script].name;
+
+    if (status != LUA_OK) {
+        report_error(s, co, name);
+        set_last_error(s, SE_ERROR_LUA_RUNTIME);
+    } else if (nres > 0 && lua_isstring(co, -nres)) {
+        core_logger_info_m(1, "\r\x1b[2K%s:%u %s: %s", a->ip,
+                           (unsigned)a->port, name, lua_tostring(co, -nres));
+    }
+
+    if (a->done) a->done(a->done_ud);   /* a slot is free */
+    free(a);
+}
+
+int script_start_action(script_engine_t *s, uint32_t index,
+                        const char *ip, uint16_t port,
+                        script_done_fn done, void *done_ud) {
+    if (!s || !s->L || index >= s->scripts.len || !ip) {
+        set_last_error(s, SE_ERROR_INVALID_ARGUMENT);
+        return 0;
+    }
+    set_last_error(s, SE_ERROR_NONE);
+    lua_State *L = s->L;
+
+    action_t *a = malloc(sizeof *a);
+    if (!a) {
+        core_logger_error("out of memory, action dropped");
+        set_last_error(s, SE_ERROR_OUT_OF_MEMORY);
+        return 0;
+    }
+    a->s = s;
+    snprintf(a->ip, sizeof a->ip, "%s", ip);
+    a->port = port;
+    a->script = index;
+    a->done = done;
+    a->done_ud = done_ud;
+
+    lua_rawgeti(L, LUA_REGISTRYINDEX, s->scripts.exports[index].action_ref);
+    lua_createtable(L, 0, 2);
+    lua_pushstring(L, a->ip);
+    lua_setfield(L, -2, "ip");
+    lua_pushinteger(L, port);
+    lua_setfield(L, -2, "port");
+
+    luatcp_error_t err = luatcp_start(L, 1, s->op_timeout_ms, on_action_done, a);
+    if (err != LUATCP_OK) {
+        core_logger_error("cannot start action: %s", luatcp_error_to_string(err));
+        free(a);
+        set_last_error(s, SE_ERROR_ACTION_START);
+        return 0;
+    }
+    set_last_error(s, SE_ERROR_NONE);
+    return 1;
+}

@@ -1,7 +1,7 @@
 #include "npcap.h"
 #include "cookie.h"
 #include "endian.h"
-#include "../logging/logging.h"
+#include "../scanlogger/scanlogger.h"
 
 #include <windows.h>
 #include <limits.h>
@@ -16,7 +16,7 @@ static int require_wpcap(void)
 
     HMODULE mod = LoadLibraryA("wpcap.dll");
     if (!mod) {
-        error("wpcap.dll is missing in the system.");
+        scan_logger_error("wpcap.dll is missing in the system.");
         return 1;
     }
 
@@ -27,16 +27,16 @@ static int require_wpcap(void)
 static pcap_t *open_handle(const struct route_t *r)
 {
     if (!r || *r->if_name == '\0') {
-        error("Cannot open handle on invalid route");
+        scan_logger_error("Cannot open handle on invalid route");
         return NULL;
     }
 
-    debug("Opening live handle on %s", r->if_name);
+    scan_logger_debug("Opening live handle on %s", r->if_name);
 
     char errbuf[PCAP_ERRBUF_SIZE] = {0};
     pcap_t *handle = pcap_open_live(r->if_name, 65535, 1, 1000, errbuf);
     if (!handle) {
-        error("pcap_open_live failed for %s: %s", r->if_name, errbuf);
+        scan_logger_error("pcap_open_live failed for %s: %s", r->if_name, errbuf);
         return NULL;
     }
 
@@ -46,7 +46,7 @@ static pcap_t *open_handle(const struct route_t *r)
 static int set_filters(pcap_t *hndl, uint16_t src_port)
 {
     if (!hndl) {
-        error("Cannot set filter on NULL handle");
+        scan_logger_error("Cannot set filter on NULL handle");
         return 1;
     }
 
@@ -55,17 +55,17 @@ static int set_filters(pcap_t *hndl, uint16_t src_port)
 
     struct bpf_program filter = {0};
     if (pcap_compile(hndl, &filter, expr, 1, PCAP_NETMASK_UNKNOWN) == -1) {
-        error("pcap_compile failed for '%s': %s", expr, pcap_geterr(hndl));
+        scan_logger_error("pcap_compile failed for '%s': %s", expr, pcap_geterr(hndl));
         return 1;
     }
 
     if (pcap_setfilter(hndl, &filter) == -1) {
-        error("pcap_setfilter failed for '%s': %s", expr, pcap_geterr(hndl));
+        scan_logger_error("pcap_setfilter failed for '%s': %s", expr, pcap_geterr(hndl));
         pcap_freecode(&filter);
         return 1;
     }
 
-    debug("BPF filter applied: %s", expr);
+    scan_logger_debug("BPF filter applied: %s", expr);
     pcap_freecode(&filter);
     return 0;
 }
@@ -98,12 +98,12 @@ pcap_send_error pcap_send(pcap_t *hndl, const struct eth_hdr_t *pkt)
     uint8_t bytes[SYN_ETH_PKT_LEN];
     size_t len = eth_to_bytes(pkt, bytes, sizeof(bytes));
     if (len == 0) {
-        error("Failed to serialize packet");
+        scan_logger_error("Failed to serialize packet");
         return PCAP_SEND_SERIALIZE_ERR;
     }
 
     if (pcap_sendpacket(hndl, bytes, (int)len) != 0) {
-        error("pcap failed to send: %s", pcap_geterr(hndl));
+        scan_logger_error("pcap failed to send: %s", pcap_geterr(hndl));
         return PCAP_SEND_ERR;
     }
 
@@ -122,14 +122,14 @@ int pcap_batch_init(pcap_batch_t *batch, size_t capacity)
 
     const size_t entry_bytes = sizeof(struct pcap_pkthdr) + SYN_ETH_PKT_LEN;
     if (capacity > (size_t)UINT_MAX / entry_bytes) {
-        error("Batch capacity too large: %zu packets", capacity);
+        scan_logger_error("Batch capacity too large: %zu packets", capacity);
         return -1;
     }
 
     u_int total_bytes = (u_int)(capacity * entry_bytes);
     pcap_send_queue *q = pcap_sendqueue_alloc(total_bytes);
     if (!q) {
-        error("Failed to allocate pcap send queue (%zu pkts / %u bytes)", capacity, total_bytes);
+        scan_logger_error("Failed to allocate pcap send queue (%zu pkts / %u bytes)", capacity, total_bytes);
         return -1;
     }
 
@@ -155,7 +155,7 @@ pcap_send_error pcap_batch_flush(pcap_t *hndl, pcap_batch_t *batch)
     pcap_send_error status = PCAP_SEND_OK;
 
     if (sent < batch->queue->len) {
-        error("pcap_sendqueue_transmit incomplete (%u/%u bytes): %s",
+        scan_logger_error("pcap_sendqueue_transmit incomplete (%u/%u bytes): %s",
               sent, batch->queue->len, pcap_geterr(hndl));
         status = PCAP_SEND_ERR;
     }
@@ -181,7 +181,7 @@ pcap_send_error pcap_batch_push_or_flush(pcap_t *hndl, pcap_batch_t *batch, cons
     uint8_t bytes[SYN_ETH_PKT_LEN];
     size_t len = eth_to_bytes(pkt, bytes, sizeof(bytes));
     if (len == 0) {
-        error("Failed to serialize packet");
+        scan_logger_error("Failed to serialize packet");
         return PCAP_SEND_SERIALIZE_ERR;
     }
 
@@ -195,7 +195,7 @@ pcap_send_error pcap_batch_push_or_flush(pcap_t *hndl, pcap_batch_t *batch, cons
             return err;
         }
         if (pcap_sendqueue_queue(batch->queue, &hdr, bytes) == -1) {
-            error("Packet too large for send queue");
+            scan_logger_error("Packet too large for send queue");
             return PCAP_SEND_ERR;
         }
     }
@@ -237,7 +237,7 @@ pcap_recv_error pcap_recv(const syn_scan_options_t *cfg, pcap_t *hndl, uint32_t 
     }
 
     if (res < 0) {
-        error("pcap_next_ex error: %s", pcap_geterr(hndl));
+        scan_logger_error("pcap_next_ex error: %s", pcap_geterr(hndl));
         return PCAP_RECV_ERR;
     }
 
@@ -252,7 +252,7 @@ pcap_recv_error pcap_recv(const syn_scan_options_t *cfg, pcap_t *hndl, uint32_t 
     }
 
     if (check_cookie(&eth, cfg->key, cfg->key_len) != 0) {
-        debug("Dropped packet: invalid SYN cookie");
+        scan_logger_debug("Dropped packet: invalid SYN cookie");
         return PCAP_RECV_IGNORE;
     }
 

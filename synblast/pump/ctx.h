@@ -3,17 +3,19 @@
 
 #include <stddef.h>
 #include <stdint.h>
+#include <stdbool.h>
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #include <synchapi.h>
 
 #include "pcap/pcap.h"
 #include "dbg.h"
+#include "builder.h"
 #include "list.h"
 #include "stats.h"
 #include "str.h"
 
-#include "../logging/logging.h"
+#include "../scanlogger/scanlogger.h"
 #include "../arp/map.h"
 #include "../packet/npcap.h"
 #include "../packet/pkt.h"
@@ -46,9 +48,6 @@ typedef struct {
     char                  *msg;
 } quit_event_t;
 
-/* addr is passed in network byte order. */
-typedef void (*syn_scan_open_target_cb_t)(uint32_t addr, uint16_t port, void *userdata);
-
 typedef struct {
     uint32_t pps;
     uint32_t tick_ms;
@@ -72,13 +71,18 @@ struct picker_settings {
 struct SynScanCtx {
     scan_target_list_t    open;
     scan_target_list_t    alive;
+    syn_scan_options      options;
     struct arp_cache_t    arp_cache;
     SRWLOCK               lock;
     SRWLOCK               open_popper_lock;
     CONDITION_VARIABLE    open_target_found;
-    syn_scan_open_target_cb_t open_target_cb;
-    void                  *ot_cb_userdata;
+    scan_target_list_t   *open_queue;
     HANDLE                tx_stop;
+    HANDLE                tx_paused;
+    SRWLOCK               tx_pause_lock;
+    SRWLOCK               picker_stop_lock;
+    CONDITION_VARIABLE    tx_pause_changed;
+    int                   tx_is_paused;
     quit_event_t          quit;
     HANDLE                rx_stop;
     portlist_t            ports;
@@ -88,21 +92,23 @@ struct SynScanCtx {
     HANDLE                rxth;
     HANDLE                txth;
     struct route_t        route;
-    syn_scan_options_t    cfg;
-    syn_scan_settings_t   settings;
+    int                   route_is_custom;
     rate_throttle_t       rate;
     SynScanStats          stats;
+    volatile LONG         wait_active;
+    volatile LONG         clearing;
 };
 typedef struct SynScanCtx syn_scan_ctx_t;
 
-void syn_scan_trigger_quit(syn_scan_ctx_t *ctx, syn_scan_quit_reason_t reason, const char *fmt, ...);
+void syn_scan_stop(syn_scan_ctx_t *ctx, syn_scan_quit_reason_t reason,
+                   const char *fmt, ...);
 void syn_scan_ctx_clear(syn_scan_ctx_t *ctx);
 int syn_scan_ctx_add_port(syn_scan_ctx_t *ctx, uint16_t port);
-int syn_scan_pop(syn_scan_ctx_t *ctx, scan_target_t *out);
+bool syn_scan_consume_target(syn_scan_ctx_t *ctx, scan_target_t *out);
 int syn_scan_init_ctx(syn_scan_ctx_t *ctx, const struct picker_settings *picker_cfg, const syn_scan_options_t *cfg, const syn_scan_settings_t *settings);
 int syn_scan_wait(syn_scan_ctx_t *ctx, SynScanWaitableComponent component, DWORD quit_timeout, DWORD tx_timeout, DWORD rx_timeout, DWORD replies_wait_ms);
 HANDLE syn_scan_wait_async(syn_scan_ctx_t *ctx, SynScanWaitableComponent component, DWORD quit_timeout, DWORD tx_timeout, DWORD rx_timeout, DWORD replies_wait_ms);
-int syn_ctx_sprintf(const syn_scan_ctx_t *ctx, char *out, uint32_t cap);
+int syn_scan_format_config(const syn_scan_ctx_t *ctx, char *out, uint32_t cap);
 const char *syn_ctx_quit_reason_to_string(syn_scan_quit_reason_t reason);
 void picker_settings_init(struct picker_settings *settings, char *cidr,
                           uint32_t bucket_width, uint32_t cooldown_ms,

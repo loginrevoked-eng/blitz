@@ -1,5 +1,7 @@
 #include "tx.h"
 #include "stats.h"
+#include "methods.h"
+#include "methods_internal.h"
 #include "../packet/npcap.h"
 #include "../packet/pkt.h"
 #include "../packet/syn.h"
@@ -12,33 +14,12 @@
 #include <sysinfoapi.h>
 #include <winnt.h>
 
-static void rate_throttle_calculate_epps(rate_throttle_t *rate)
-{
-    uint64_t now = GetTickCount64();
-    if (rate->last_call == 0) {
-        rate->last_call = now;
-        rate->last_tx = rate->tx;
-        return;
-    }
-
-    uint64_t elapsed_ms = now - rate->last_call;
-    if (elapsed_ms == 0)
-        return;
-
-    uint64_t epps = (rate->tx - rate->last_tx) * 1000u / elapsed_ms;
-    atomic_store_explicit(&rate->effective_pps, epps, memory_order_relaxed);
-    if (elapsed_ms >= 1000) {
-        rate->last_call = now;
-        rate->last_tx = rate->tx;
-    }
-}
-
 static int open_tx(SynScanCtx *ctx, pcap_t **out_hndl)
 {
-    pcap_t *hndl = open_pcap(&ctx->route, ctx->cfg.src_port);
+    pcap_t *hndl = open_pcap(&ctx->route, ctx->options.packet.src_port);
     if (!hndl)
     {
-        syn_scan_trigger_quit(ctx, SYN_SCAN_QUIT_TX_DIED, "TX thread failed to open pcap handle");
+        syn_scan_stop(ctx, SYN_SCAN_QUIT_TX_DIED, "TX thread failed to open pcap handle");
         return 1;
     }
 
@@ -57,12 +38,12 @@ static bool pick_target(SynScanCtx *ctx, scan_target_t *out)
         syn_scan_quit_reason_t reason = err == PICKER_ERROR_EXHAUSTED
             ? SYN_SCAN_QUIT_TX_FINISHED
             : SYN_SCAN_QUIT_PICKER_ERROR_OCCURED;
-        syn_scan_trigger_quit(ctx, reason,
+        syn_scan_stop(ctx, reason,
             "IP picker error: %s (code=%d)", picker_error_to_string(err), (int)err);
         return false;
     }
 
-    //info("picker draw => %u:%u:%u:%u:%u",
+    //scan_logger_info("picker draw => %u:%u:%u:%u:%u",
     //    (unsigned)((target_ip >> 24) & 0xFFu),
     //    (unsigned)((target_ip >> 16) & 0xFFu),
     //    (unsigned)((target_ip >> 8) & 0xFFu),
@@ -77,15 +58,15 @@ static bool pick_target(SynScanCtx *ctx, scan_target_t *out)
 static int send_probe(SynScanCtx *ctx, pcap_t *hndl, pcap_batch_t *batch, scan_target_t *target)
 {
     struct eth_hdr_t pkt;
-    syn_init(&pkt, &ctx->cfg, target, 54346);
+    syn_init(&pkt, &ctx->options.packet, target, 54346);
 
     //int is_flush = batch->count >= batch->capacity;
-    //info_m(is_flush ? 0 : 1, "%s", is_flush ? "flushing " : "pushing");
+    //scan_logger_info_m(is_flush ? 0 : 1, "%s", is_flush ? "flushing " : "pushing");
     //if (is_flush)
-    //    info_m(1, "(batch size = %lu)", batch->count);
+    //    scan_logger_info_m(1, "(batch size = %lu)", batch->count);
     if (pcap_batch_push_or_flush(hndl, batch, &pkt) != PCAP_SEND_OK)
     {
-        syn_scan_trigger_quit(ctx, SYN_SCAN_QUIT_TX_DIED, "TX thread failed to send packet");
+        syn_scan_stop(ctx, SYN_SCAN_QUIT_TX_DIED, "TX thread failed to send packet");
         return 1;
     }
 
@@ -112,7 +93,7 @@ static void record_covered_ip(SynScanCtx *ctx, const scan_target_t *target)
     if (newly_covered)
         syn_stat_update_field(&ctx->stats, SYN_SCAN_STAT_COVERED, SYN_SCAN_STAT_INCREMENT);
     else if (failed)
-        error("failed to record covered IP in the coverage hashset");
+        scan_logger_error("failed to record covered IP in the coverage hashset");
 }
 
 
@@ -120,29 +101,29 @@ static void record_covered_ip(SynScanCtx *ctx, const scan_target_t *target)
 static int tx_loop(SynScanCtx *ctx, pcap_t *hndl)
 {
     pcap_batch_t batch = {0};
-    if (pcap_batch_init(&batch, ctx->settings.tx_batch_pkts) != 0)
+    if (pcap_batch_init(&batch, ctx->options.tx_batch_pkts) != 0)
     {
         return 1;
     }
 
     int rc = 0;
 
-    info_m(1, "");
+    scan_logger_info_m(1, "");
 
     ULONGLONG last_stat_update = 0;
-    while (WaitForSingleObject(ctx->tx_stop, 0) != WAIT_OBJECT_0)
+    while (!syn_scan_tx_pause_point(ctx))
     {
-        //info_m(1, "loop restarted...");
+        //scan_logger_info_m(1, "loop restarted...");
         scan_target_t target;
         if (!pick_target(ctx, &target))
         {
             break;
         }
 
-        //info_m(1, "picked a target...");
+        //scan_logger_info_m(1, "picked a target...");
         scan_target_t picked_target = target;
 
-        //info_m(1, "preparing to send the next pkt/s...");
+        //scan_logger_info_m(1, "preparing to send the next pkt/s...");
         if (send_probe(ctx, hndl, &batch, &target) != 0)
         {
             rc = 1;
@@ -152,34 +133,34 @@ static int tx_loop(SynScanCtx *ctx, pcap_t *hndl)
         syn_stat_update_field(&ctx->stats, SYN_SCAN_STAT_TX, SYN_SCAN_STAT_INCREMENT);
         uint64_t tx = atomic_load_explicit(&ctx->stats.tx, memory_order_relaxed);
         rate_throttle_wait(&ctx->rate, ctx->tx_stop, tx);
-        rate_throttle_calculate_epps(&ctx->rate);
+        uint64_t epps = syn_scan_calculate_epps(ctx);
 
-        if (ctx->settings.stat_dashboard)
+        if (ctx->options.stat_dashboard)
         {
             ULONGLONG now = GetTickCount64();
-            if (now - last_stat_update >= ctx->settings.stat_update_interval_ms)
+            if (now - last_stat_update >= ctx->options.stat_update_interval_ms)
             {
                 char stats[1024 * 8];
-                syn_stats_one_liner(ctx, stats, sizeof(stats));
-                info_m(0, "\r\x1b[2K%llu epps %s", rate_throttle_get_epps(&ctx->rate), stats);
+                syn_scan_format_stats(ctx, stats, sizeof(stats));
+                scan_logger_info_m(0, "\r\x1b[2K%llu epps %s", (unsigned long long)epps, stats);
                 last_stat_update = now;
             }
         }
         else
         {
-            info_m(0, "\r\x1b[2K%llu epps", rate_throttle_get_epps(&ctx->rate));
+            scan_logger_info_m(0, "\r\x1b[2K%llu epps", (unsigned long long)epps);
         }
 
 
 
-        //info_m(1, "updating pkts stat...");
+        //scan_logger_info_m(1, "updating pkts stat...");
         syn_stat_update_field(&ctx->stats, SYN_SCAN_STAT_PKTS, SYN_SCAN_STAT_INCREMENT);
-        //info_m(1, "recording the covered ip stat...");
+        //scan_logger_info_m(1, "recording the covered ip stat...");
         record_covered_ip(ctx, &picked_target);
-        //info_m(1, "recorded the coverd ip stat");
+        //scan_logger_info_m(1, "recorded the coverd ip stat");
     }
 
-    //info_m(1, "tx stop has been set...");
+    //scan_logger_info_m(1, "tx stop has been set...");
 
     if (pcap_batch_flush(hndl, &batch) != PCAP_SEND_OK)
     {
@@ -187,7 +168,7 @@ static int tx_loop(SynScanCtx *ctx, pcap_t *hndl)
     }
 
     pcap_batch_free(&batch);
-    //info_m(1, "tx is returning %d", rc);
+    //scan_logger_info_m(1, "tx is returning %d", rc);
     return rc;
 }
 

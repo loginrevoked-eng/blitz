@@ -1,5 +1,5 @@
 #include "find.h"
-#include "../logging/logging.h"
+#include "../scanlogger/scanlogger.h"
 
 #include <winsock2.h>
 #include <iphlpapi.h>
@@ -15,7 +15,7 @@ static PIP_ADAPTER_ADDRESSES fetch_adapters(void)
     ULONG buf_len = 15000;
     PIP_ADAPTER_ADDRESSES adapters = (PIP_ADAPTER_ADDRESSES)malloc(buf_len);
     if (!adapters) {
-        error("Failed to allocate adapter buffer");
+        scan_logger_error("Failed to allocate adapter buffer");
         return NULL;
     }
 
@@ -29,14 +29,14 @@ static PIP_ADAPTER_ADDRESSES fetch_adapters(void)
         free(adapters);
         adapters = (PIP_ADAPTER_ADDRESSES)malloc(buf_len);
         if (!adapters) {
-            error("Failed to reallocate adapter buffer");
+            scan_logger_error("Failed to reallocate adapter buffer");
             return NULL;
         }
         ret = GetAdaptersAddresses(AF_INET, flags, NULL, adapters, &buf_len);
     }
 
     if (ret != ERROR_SUCCESS) {
-        error("GetAdaptersAddresses failed with error code %lu", ret);
+        scan_logger_error("GetAdaptersAddresses failed with error code %lu", ret);
         free(adapters);
         return NULL;
     }
@@ -121,7 +121,7 @@ static bool fill_gateway(PIP_ADAPTER_ADDRESSES adapter, struct route_t *r)
     }
 
     if (!resolve_mac(gw_ipv4, r->if_addr.ipv4, r->gw_addr.mac)) {
-        error("SendARP failed for gateway on %s", r->if_name);
+        scan_logger_error("SendARP failed for gateway on %s", r->if_name);
         return false;
     }
 

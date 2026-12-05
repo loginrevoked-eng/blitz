@@ -9,10 +9,10 @@
 
 static int open_rx(SynScanCtx *ctx, pcap_t **out_hndl)
 {
-    pcap_t *hndl = open_pcap(&ctx->route, ctx->cfg.src_port);
+    pcap_t *hndl = open_pcap(&ctx->route, ctx->options.packet.src_port);
     if (!hndl)
     {
-        syn_scan_trigger_quit(ctx, SYN_SCAN_QUIT_RX_DIED, "RX thread failed to open pcap handle");
+        syn_scan_stop(ctx, SYN_SCAN_QUIT_RX_DIED, "RX thread failed to open pcap handle");
         return 1;
     }
 
@@ -65,7 +65,7 @@ static bool target_seen(SynScanCtx *ctx, scan_target_t *host)
 
     if (!ok)
     {
-        error("failed to record scan response in the seen hashset");
+        scan_logger_error("failed to record scan response in the seen hashset");
     }
 
     return ok;
@@ -80,7 +80,7 @@ static void record_target(SynScanCtx *ctx, scan_target_t *host, pcap_recv_error 
 
     if (is_open) {
         AcquireSRWLockExclusive(&ctx->open_popper_lock);
-        scan_target_list_t *open_p = &ctx->open;
+        scan_target_list_t *open_p = ctx->open_queue ? ctx->open_queue : &ctx->open;
         if (stl_push(&open_p, *host) == 0) {
             open_added = true;
             WakeConditionVariable(&ctx->open_target_found);
@@ -95,8 +95,8 @@ static void record_target(SynScanCtx *ctx, scan_target_t *host, pcap_recv_error 
 
     if (is_open)
     {
-        open_target_cb = ctx->open_target_cb;
-        ot_cb_userdata = ctx->ot_cb_userdata;
+        open_target_cb = ctx->options.open_target_cb;
+        ot_cb_userdata = ctx->options.open_target_userdata;
         syn_stat_update_field(&ctx->stats, SYN_SCAN_STAT_OPEN, SYN_SCAN_STAT_INCREMENT);
     }
     else
@@ -114,7 +114,7 @@ static void record_target(SynScanCtx *ctx, scan_target_t *host, pcap_recv_error 
     char ip_str[INET_ADDRSTRLEN] = {0};
     inet_ntop(AF_INET, host->ip, ip_str, sizeof(ip_str));
     //if(is_open)
-    info("the host at %s is alive and the port %u is %s.", ip_str, host->port, is_open ? "open" : "fucking closed!");
+    scan_logger_info("the host at %s is alive and the port %u is %s.", ip_str, host->port, is_open ? "open" : "fucking closed!");
 }
 
 static void drain_replies(SynScanCtx *ctx, pcap_t *hndl)
@@ -122,7 +122,7 @@ static void drain_replies(SynScanCtx *ctx, pcap_t *hndl)
     scan_target_t host;
     while (WaitForSingleObject(ctx->rx_stop, 0) != WAIT_OBJECT_0)
     {
-        pcap_recv_error status = recv_reply(&ctx->cfg, hndl, &host);
+        pcap_recv_error status = recv_reply(&ctx->options.packet, hndl, &host);
         if (status == PCAP_RECV_TIMEOUT || status == PCAP_RECV_ERR)
         {
             break;
