@@ -6,7 +6,7 @@ import sys
 import tarfile
 from pathlib import Path
 
-VERSION = "5.4.8"
+VERSION = sys.argv[1] if len(sys.argv) > 1 else "5.5.1"
 URL = f"https://www.lua.org/ftp/lua-{VERSION}.tar.gz"
 LUA_DOWNLOAD = "LUA_DOWNLOAD"
 LUA_EXPAND = "LUA_EXPAND"

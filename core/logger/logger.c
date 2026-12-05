@@ -1,6 +1,8 @@
 #include "logger.h"
 
+#include <stdio.h>
 #include <stdlib.h>
+#include <stdatomic.h>
 #include <synchapi.h>
 #include <time.h>
 #include <windows.h>
@@ -8,6 +10,7 @@
 static enum core_logger_level current_level = CORE_LOGGER_INFO;
 static SRWLOCK log_lock = SRWLOCK_INIT;
 static FILE *log_file;
+static atomic_uint last_line_was_status = ATOMIC_VAR_INIT(0);
 static int colored_tags_enabled;
 
 static const char *level_names[] = {
@@ -64,9 +67,17 @@ void core_logger_set_file(FILE *file)
     ReleaseSRWLockExclusive(&log_lock);
 }
 
-static void core_logger_vwrite(enum core_logger_level level, const char *fmt,
-                               va_list args, int include_level, int endl,
-                               int include_stamp)
+void core_logger_show_stats(char *stats)
+{
+    AcquireSRWLockExclusive(&log_lock);
+    if(!last_line_was_status)fprintf(stdout, "\n");
+    fprintf(stdout, "\r\x1b[2K%s", stats ? stats : "");
+    fflush(stdout);
+    atomic_store_explicit(&last_line_was_status, stats != NULL, memory_order_relaxed);
+    ReleaseSRWLockExclusive(&log_lock);
+}
+
+static void core_logger_vwrite(enum core_logger_level level, const char *fmt, va_list args, int include_level, int endl, int include_stamp)
 {
     AcquireSRWLockExclusive(&log_lock);
     if (level < current_level || level >= CORE_LOGGER_OFF) {
@@ -82,6 +93,11 @@ static void core_logger_vwrite(enum core_logger_level level, const char *fmt,
     strftime(time_buf, sizeof(time_buf), "%Y-%m-%d %H:%M:%S", &tm_info);
 
     FILE *stream = log_file != NULL ? log_file : stdout;
+    unsigned status_was_last_line = atomic_exchange_explicit(&last_line_was_status, 0, memory_order_relaxed);
+    if (status_was_last_line) {
+        fputs("\r\x1b[2K", stdout);
+        if (stream != stdout) fputc('\n', stdout);
+    }
     if (include_stamp)
         fprintf(stream, "[%s] ", time_buf);
     if (include_level && colored_tags_enabled)
@@ -90,9 +106,10 @@ static void core_logger_vwrite(enum core_logger_level level, const char *fmt,
     else if (include_level)
         fprintf(stream, "[%-5s] ", level_names[level]);
     vfprintf(stream, fmt, args);
-    if (endl)
+    if (endl || (status_was_last_line && stream == stdout))
         fputc('\n', stream);
     fflush(stream);
+    if (status_was_last_line && stream != stdout) fflush(stdout);
     ReleaseSRWLockExclusive(&log_lock);
 }
 

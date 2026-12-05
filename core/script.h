@@ -30,6 +30,7 @@ script_engine_t *script_engine_new(unsigned op_timeout_ms);
 
 /* NULL-safe. */
 void script_engine_free(script_engine_t *s);
+void script_engine_add_logger_module(script_engine_t *s, char *name);
 /* Returns the engine's most recent script error, or INVALID_ARGUMENT for NULL. */
 se_error_t script_engine_last_error(const script_engine_t *s);
 

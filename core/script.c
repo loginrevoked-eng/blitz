@@ -11,6 +11,7 @@
 #include "script.h"
 #include "fs.h"
 #include "logger/logger.h"
+#include "logger/luapi.h"
 
 typedef struct {
     char *name;
@@ -102,6 +103,11 @@ script_engine_t *script_engine_new(unsigned op_timeout_ms) {
     luaL_openlibs(s->L);
     luatcp_add_module(s->L, "tcp");
     return s;
+}
+
+void script_engine_add_logger_module(script_engine_t *s, char *name) {
+    if (!s || !s->L || !name) return;
+    core_logger_add_lua_module(s->L, name);
 }
 
 void script_engine_free(script_engine_t *s) {
@@ -237,8 +243,7 @@ static void on_action_done(lua_State *co, int status, int nres, void *ud) {
         report_error(s, co, name);
         set_last_error(s, SE_ERROR_LUA_RUNTIME);
     } else if (nres > 0 && lua_isstring(co, -nres)) {
-        core_logger_info_m(1, "\r\x1b[2K%s:%u %s: %s", a->ip,
-                           (unsigned)a->port, name, lua_tostring(co, -nres));
+        core_logger_debug("\r\x1b[2K%s:%u %s: %s", a->ip, (unsigned)a->port, name, lua_tostring(co, -nres));
     }
 
     if (a->done) a->done(a->done_ud);   /* a slot is free */

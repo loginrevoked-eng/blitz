@@ -23,6 +23,10 @@ $(BUILD_DIR)/logger.o: logger/logger.c
 	mkdir -p $(BUILD_DIR)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -MMD -MP -MF $(@:.o=.d) -c $< -o $@
 
+$(BUILD_DIR)/luapi.o: logger/luapi.c
+	mkdir -p $(BUILD_DIR)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -MMD -MP -MF $(@:.o=.d) -c $< -o $@
+
 -include $(DEPFILES)
 
 clean:

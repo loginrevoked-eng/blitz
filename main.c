@@ -36,11 +36,11 @@ static const cli_args_t default_args = {
     .cooldown_ms             = 1000,
     .src_port                = 49152,
     .scan_key                = "replace-with-an-app-specific-key",
-    .pps                     = 1000,
+    .pps                     = 100000,
     .tick_ms                 = 20,
     .stat_dashboard          = 0,
     .stat_update_interval_ms = 250,
-    .tx_batch_pkts           = 128,
+    .tx_batch_pkts           = 1024,
 };
 
 static bool parse_args(int argc, char **argv, cli_args_t *out)
@@ -104,6 +104,7 @@ static _Atomic(core_t *) console_core;
 
 static BOOL WINAPI console_ctrl_handler(DWORD ctrl_type)
 {
+    core_logger_info("\nUser interrupted the session...with %lu\n", ctrl_type);
     if (ctrl_type != CTRL_C_EVENT && ctrl_type != CTRL_BREAK_EVENT)
         return FALSE;
 
@@ -123,7 +124,7 @@ static void console_unregister(void)
 int main(int argc, char **argv)
 {
     core_logger_init(CORE_LOGGER_INFO);
-
+    core_logger_enable_colored_tags();
     cli_args_t args;
     if (!parse_args(argc, argv, &args)) return 2;
 
@@ -144,14 +145,16 @@ int main(int argc, char **argv)
     MoolahCliDestroy(args.parser);
     args.parser = NULL;
     atomic_store(&console_core, &core);
-    if (!SetConsoleCtrlHandler(console_ctrl_handler, TRUE)) {
+    if (!SetConsoleCtrlHandler(console_ctrl_handler, TRUE))
+    {
         core_logger_error("failed to register the console control handler");
         atomic_store(&console_core, NULL);
         core_destroy(&core);
         return 1;
     }
 
-    if (!core_start(&core)) {
+    if (!core_start(&core))
+    {
         core_logger_error("core start failed: %s (%s)", core_error_name(core.last_error), core_error_to_string(core.last_error));
         console_unregister();
         core_destroy(&core);
@@ -161,6 +164,5 @@ int main(int argc, char **argv)
     core_run(&core);
 
     console_unregister();
-    int ok = core_destroy(&core);
-    return ok ? 0 : 1;
+    return core_destroy(&core) ? 0 : 1;
 }

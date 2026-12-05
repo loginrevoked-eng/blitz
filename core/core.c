@@ -113,7 +113,7 @@ static void on_stats_timer(uv_timer_t *timer) {
 
     char stats[512];
     if (syn_scan_format_stats(&c->scanner_handle, stats, sizeof(stats)) >= 0) {
-        core_logger_info_m(0, "\r\x1b[2K%s", stats);
+        core_logger_show_stats(stats);
     }
 }
 
@@ -198,7 +198,7 @@ int core_init(core_t *c, const char *script_dir,
     if (!c) return 0;
     memset(c, 0, sizeof(*c));
     core_set_error(c, CORE_ERROR_NONE);
-    core_logger_init(CORE_LOGGER_INFO);
+    core_logger_enable_ansi();
     scan_logger_set_off();
     c->max_coro = max_coro;
 
@@ -222,6 +222,7 @@ int core_init(core_t *c, const char *script_dir,
         core_set_error(c, CORE_ERROR_SCRIPT_ENGINE);
         return 0;
     }
+    script_engine_add_logger_module(c->script, "logger");
     c->loop = uv_default_loop();
 
     char **script_paths = NULL;
@@ -327,7 +328,7 @@ int core_destroy(core_t *c) {
 
         char stats[512];
         if (syn_scan_format_stats(&c->scanner_handle, stats, sizeof(stats)) >= 0)
-            core_logger_info_m(1, "%s\n", stats);
+            core_logger_info_m(1, "\n%s", stats);
         if (!wait_ok)
             core_logger_error("asynchronous quit wait failed");
 

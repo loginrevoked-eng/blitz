@@ -29,6 +29,8 @@ void core_logger_set_level(enum core_logger_level level);
 enum core_logger_level core_logger_get_level(void);
 enum core_logger_level core_logger_set_off(void);
 void core_logger_set_file(FILE *file);
+/* Replaces the live stdout status line; pass NULL to clear it. */
+void core_logger_show_stats(char *stats);
 int core_logger_enable_ansi(void);
 void core_logger_enable_colored_tags(void);
 void core_logger_init(enum core_logger_level level);
