@@ -67,6 +67,7 @@ static void core_set_error(core_t *c, core_error_t error) {
 static void on_script_done(void *ud) {
     core_t *c = ud;
     c->coros--;
+    c->stats.actions_completed++;
     uv_async_send(&c->wake);    /* a slot is free */
 }
 
@@ -75,10 +76,16 @@ static void start_action(core_t *c, scan_target_t target, uint32_t script) {
     format_ip(&target, ip);
 
     c->coros++;                 /* before starting: it may finish at once */
+    uint32_t active = c->coros;
     if (!script_start_action(c->script, script, ip, (uint16_t)target.port,
                              on_script_done, c)) {
         c->coros--;
+        c->stats.action_start_failures++;
         core_set_error(c, CORE_ERROR_SCRIPT_ACTION);
+    } else {
+        c->stats.actions_started++;
+        if (active > c->stats.peak_active_actions)
+            c->stats.peak_active_actions = active;
     }
 }
 
@@ -111,10 +118,16 @@ static void on_stats_timer(uv_timer_t *timer) {
     core_t *c = timer->data;
     if (WaitForSingleObject(c->wait_thread, 0) != WAIT_TIMEOUT) return;
 
-    char stats[512];
-    if (syn_scan_format_stats(&c->scanner_handle, stats, sizeof(stats)) >= 0) {
-        core_logger_show_stats(stats);
-    }
+    char scan_stats[512], stats[768];
+    int scan_len = syn_scan_format_stats(&c->scanner_handle, scan_stats, sizeof(scan_stats));
+    if (scan_len < 0) return;
+    int stats_len = snprintf(stats, sizeof(stats),
+        "core active=%u/%u peak=%u started=%llu done=%llu start_fail=%llu | %s",
+        c->coros, c->max_coro, c->stats.peak_active_actions,
+        (unsigned long long)c->stats.actions_started,
+        (unsigned long long)c->stats.actions_completed,
+        (unsigned long long)c->stats.action_start_failures, scan_stats);
+    if (stats_len >= 0 && (size_t)stats_len < sizeof(stats)) core_logger_show_stats(stats);
 }
 
 /* scanner thread: only wake the consumer, pump takes the target itself */

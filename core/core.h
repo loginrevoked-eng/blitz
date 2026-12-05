@@ -33,9 +33,17 @@ typedef enum {
 const char *core_error_name(core_error_t error);
 const char *core_error_to_string(core_error_t error);
 
+typedef struct core_stats {
+    uint32_t peak_active_actions;
+    uint64_t actions_started;
+    uint64_t actions_completed;
+    uint64_t action_start_failures;
+} core_stats_t;
+
 typedef struct {
     script_engine_t *script;
     char *script_dir;
+    core_stats_t stats;
     core_error_t last_error;    /* most recent core failure; NONE means success */
     uv_loop_t *loop;
     uv_async_t wake;            /* runs pump */
