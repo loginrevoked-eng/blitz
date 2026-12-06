@@ -1,3 +1,4 @@
+
 #include <stdatomic.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -125,6 +126,8 @@ int main(int argc, char **argv)
 {
     core_logger_init(CORE_LOGGER_INFO);
     core_logger_enable_colored_tags();
+    //FILE *logs = fopen("scanres.txt", "w");
+    //if(logs) core_logger_set_file(logs);
     cli_args_t args;
     if (!parse_args(argc, argv, &args)) return 2;
 
