@@ -1,7 +1,11 @@
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
+#ifdef _WIN32
 #include <windows.h>
+#else
+#include <unistd.h>
+#endif
 #include <ctype.h>
 #include <errno.h>
 #include "parser.h"
@@ -245,6 +249,16 @@ void MoolahCliAdd(MoolahCli *parser, MoolahCliOptionKind kind, char *name,
     free(optval);
 }
 
+void MoolahCliSetUserData(MoolahCli *parser, void *userdata)
+{
+    if (parser) parser->userdata = userdata;
+}
+
+void *MoolahCliGetUserData(MoolahCliContext *ctx)
+{
+    return ctx && ctx->root ? ctx->root->userdata : NULL;
+}
+
 
 
 static MoolahValue *ParseValue(char *str, MoolahCliOptionKind kind)
@@ -407,13 +421,14 @@ static MoolahCliContext *Init(MoolahCli *parser, int argc, char **argv)
         MoolahCliPanic("Unable to allocate memory for current argument\n");
     }
 
+#ifdef _WIN32
     HANDLE out = GetStdHandle(STD_ERROR_HANDLE);
     DWORD mode;
-
     if (GetConsoleMode(out, &mode))
-    {
         SetConsoleMode(out, mode | ENABLE_VIRTUAL_TERMINAL_PROCESSING);
-    }
+#else
+    (void)isatty(STDERR_FILENO);
+#endif
 
     if (!parser->initialized) {
         MoolahCliAdd(parser, MOOLAHCLI_OPT_BOOL, "help", "--help", "-h", "Show this help message", 0, help, NULL, NULL);

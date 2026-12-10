@@ -31,6 +31,8 @@ void MoolahCliAdd(MoolahCli *parser, MoolahCliOptionKind kind, char *name,
                char *long_flag, char *short_flag, char *description,
                int flags, MoolahCliOptionCallback callback, MoolahValue *default_value,
                char *mutex_group);
+void MoolahCliSetUserData(MoolahCli *parser, void *userdata);
+void *MoolahCliGetUserData(MoolahCliContext *ctx);
 void MoolahCliAddMutexGroup(MoolahCli *parser, char *group_name, int required);
 MoolahCli *MoolahCliAddSubcommand(MoolahCli *root, char *name,
                char *program, char *description, int flags, char **argv);

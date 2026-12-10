@@ -53,6 +53,7 @@ struct MoolahCli {
     MoolahHashMap *args;
     MoolahHashMap *subcommands;
     MoolahCliMutexGroupNode *mutex_groups;
+    void *userdata;
     int initialized;
 };
 
