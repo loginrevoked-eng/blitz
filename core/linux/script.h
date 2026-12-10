@@ -15,7 +15,8 @@ typedef enum {
     SE_ERROR_LUA_COMPILE,
     SE_ERROR_LUA_RUNTIME,
     SE_ERROR_INVALID_EXPORTS,
-    SE_ERROR_ACTION_START
+    SE_ERROR_ACTION_START,
+    SE_ERROR_TEST_RUNTIME
 } se_error_t;
 
 const char *se_error_name(se_error_t error);
@@ -37,6 +38,10 @@ se_error_t script_engine_last_error(const script_engine_t *s);
 
 /* Load one script file. Returns 1 on success, 0 on failure (message logged). */
 int script_load(script_engine_t *s, const char *path);
+
+/* Executes a test script and calls its global test() or returned test()
+ * function with no arguments through Luatcp's coroutine. */
+int script_test_file(script_engine_t *s, const char *path);
 
 uint32_t script_count(const script_engine_t *s);
 

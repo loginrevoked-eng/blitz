@@ -59,6 +59,7 @@ static const char *check_formatted_message(lua_State *L, int first_arg, int *pop
 DEFINE_LOG_WRAPPER(debug)
 DEFINE_LOG_WRAPPER(log)
 DEFINE_LOG_WRAPPER(info)
+DEFINE_LOG_WRAPPER(sui)
 DEFINE_LOG_WRAPPER(warn)
 DEFINE_LOG_WRAPPER(error)
 DEFINE_LOG_WRAPPER(fatal)
@@ -169,6 +170,8 @@ static const luaL_Reg logger_functions[] = {
     {"core_logger_debug", l_debug},
     {"core_logger_log", l_log},
     {"core_logger_info", l_info},
+    {"core_logger_sui", l_sui},
+    {"sui", l_sui},
     {"core_logger_info_m", l_info_m},
     {"core_logger_warn", l_warn},
     {"core_logger_error", l_error},
@@ -185,6 +188,8 @@ void core_logger_add_lua_module(lua_State *L, char *name)
     lua_setfield(L, -2, "CORE_LOGGER_DEBUG");
     lua_pushinteger(L, CORE_LOGGER_INFO);
     lua_setfield(L, -2, "CORE_LOGGER_INFO");
+    lua_pushinteger(L, CORE_LOGGER_SUI);
+    lua_setfield(L, -2, "CORE_LOGGER_SUI");
     lua_pushinteger(L, CORE_LOGGER_WARN);
     lua_setfield(L, -2, "CORE_LOGGER_WARN");
     lua_pushinteger(L, CORE_LOGGER_ERROR);

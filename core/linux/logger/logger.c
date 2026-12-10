@@ -20,6 +20,7 @@ static int status_line_enabled;
 static const char *level_names[] = {
     "DEBUG",
     "INFO",
+    "SUCKONDEEZNUTS",
     "WARN",
     "ERROR",
     "FATAL",
@@ -31,6 +32,7 @@ static const char *core_logger_level_color(enum core_logger_level level)
     switch (level) {
     case CORE_LOGGER_DEBUG: return CORE_ANSI_CYAN;
     case CORE_LOGGER_INFO: return CORE_ANSI_GREEN;
+    case CORE_LOGGER_SUI: return CORE_ANSI_BOLD CORE_ANSI_GREEN;
     case CORE_LOGGER_WARN: return CORE_ANSI_YELLOW;
     case CORE_LOGGER_ERROR: return CORE_ANSI_RED;
     case CORE_LOGGER_FATAL: return CORE_ANSI_BOLD CORE_ANSI_RED;
@@ -61,6 +63,7 @@ enum core_logger_level core_log_level_from_string(const char *level_name)
     if (!level_name) return (enum core_logger_level)-1;
     if (strcmp(level_name, "debug") == 0) return CORE_LOGGER_DEBUG;
     if (strcmp(level_name, "info") == 0) return CORE_LOGGER_INFO;
+    if (strcmp(level_name, "sui") == 0) return CORE_LOGGER_SUI;
     if (strcmp(level_name, "warn") == 0) return CORE_LOGGER_WARN;
     if (strcmp(level_name, "error") == 0) return CORE_LOGGER_ERROR;
     if (strcmp(level_name, "fatal") == 0) return CORE_LOGGER_FATAL;
@@ -235,6 +238,14 @@ void core_logger_info(const char *fmt, ...)
     va_list args;
     va_start(args, fmt);
     core_logger_vwrite(CORE_LOGGER_INFO, fmt, args, 1, 1, 1);
+    va_end(args);
+}
+
+void core_logger_sui(const char *fmt, ...)
+{
+    va_list args;
+    va_start(args, fmt);
+    core_logger_vwrite(CORE_LOGGER_SUI, fmt, args, 1, 1, 1);
     va_end(args);
 }
 

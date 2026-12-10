@@ -523,6 +523,17 @@ static void on_timeout(uv_timer_t *t) {
     resume(r, n);
 }
 
+static void on_deferred_tls_read(uv_timer_t *timer) {
+    run_t *r = timer->data;
+    if (r->op != OP_READ || !r->op_sock) return;
+
+    sock_t *s = r->op_sock;
+    if (s->closing || s->rd != r || !s->ssl) return;
+
+    uv_timer_start(&r->timer, on_timeout, r->timeout_ms, 0);
+    tls_drive(s);
+}
+
 static int op_wait(lua_State *L, run_t *r, sock_t *s, int op) {
     r->op = op;
     r->op_sock = s;
@@ -928,8 +939,13 @@ static int l_read(lua_State *L) {
     }
     if (s->ssl) {
         r->op = OP_READ; r->op_sock = s; s->rd = r;
-        uv_timer_start(&r->timer, on_timeout, r->timeout_ms, 0);
-        tls_drive(s);
+        int rc = uv_timer_start(&r->timer, on_deferred_tls_read, 0, 0);
+        if (rc < 0) {
+            op_end(r);
+            uv_read_stop((uv_stream_t *)&s->tcp);
+            s->tls_reading = 0;
+            return push_uv_error(L, rc);
+        }
         return lua_yield(L, 0);
     }
     return op_wait(L, r, s, OP_READ);

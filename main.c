@@ -15,6 +15,7 @@
 #include "core/win32/logger/logger.h"
 #else
 #include "core/linux/core.h"
+#include "core/linux/dryruns.h"
 #include "core/linux/logger/logger.h"
 #endif
 #include "cmdline/cmdline.h"
@@ -43,6 +44,7 @@ static void print_version_and_exit(MoolahCliContext *ctx)
 typedef struct {
     const char *script_dir;
     const char *script;
+    const char *test_script;
     const char *modules_dir;
     const char *module;
     const char *sclog_level;
@@ -279,10 +281,11 @@ static bool parse_config(int argc, char **argv, char *config_file, configuration
     MoolahCliAddMutexGroup(parser, "module-source", 0);
     MoolahCliAdd(parser, MOOLAHCLI_OPT_STR, "script", "--script", NULL, "Load one Lua script file", 0, NULL, NULL, "script-source");
     MoolahCliAdd(parser, MOOLAHCLI_OPT_STR, "script-dir", "--script-dir", NULL, "Directory containing Lua scripts (disabled by default)", 0, NULL, &script_dir_default, "script-source");
+    MoolahCliAdd(parser, MOOLAHCLI_OPT_STR, "test-script", "--test-script", NULL, "Load and validate one Lua script without starting the scanner", 0, NULL, NULL, "script-source");
     MoolahCliAdd(parser, MOOLAHCLI_OPT_STR, "module", "--module", NULL, "Load one native module by name or path", 0, NULL, NULL, "module-source");
     MoolahCliAdd(parser, MOOLAHCLI_OPT_STR, "modules-dir", "--modules-dir", NULL, "Load native modules from a directory (none by default)", 0, NULL, NULL, "module-source");
     MoolahCliAdd(parser, MOOLAHCLI_OPT_STR, "sclog-enable", "--sclog-enable", NULL, "Synblast log level: debug, info, warn, error, fatal, or off (default: off)", 0, NULL, &sclog_default, NULL);
-    MoolahCliAdd(parser, MOOLAHCLI_OPT_STR, "corelog-enable", "--corelog-enable", NULL, "Core log level: debug, info, warn, error, fatal, or off (default: info)", 0, NULL, &corelog_default, NULL);
+    MoolahCliAdd(parser, MOOLAHCLI_OPT_STR, "corelog-enable", "--corelog-enable", NULL, "Core log level: debug, info, sui, warn, error, fatal, or off (default: info)", 0, NULL, &corelog_default, NULL);
     MoolahCliAdd(parser, MOOLAHCLI_OPT_STR, "log-file", "--log-file", NULL, "Append both loggers to this file (default: stdout)", 0, NULL, NULL, NULL);
     MoolahCliAdd(parser, MOOLAHCLI_OPT_BOOL, "version", "--version", "-ver", "Print version and exit", 0, print_version_and_exit, NULL, NULL);
     MoolahCliAdd(parser, MOOLAHCLI_OPT_BOOL, "sandboxed", "--sandboxed", NULL, "Restrict Lua standard libraries and dynamic code loading", 0, NULL, &sandboxed_default, NULL);
@@ -306,6 +309,7 @@ static bool parse_config(int argc, char **argv, char *config_file, configuration
 
     const char *cli_script = MoolahCliGetString(parser, "script");
     if (cli_script) out->script = cli_script;
+    out->test_script = MoolahCliGetString(parser, "test-script");
     const char *cli_module = MoolahCliGetString(parser, "module");
     const char *cli_modules_dir = MoolahCliGetString(parser, "modules-dir");
     if (cli_module) {
@@ -332,9 +336,10 @@ static bool parse_config(int argc, char **argv, char *config_file, configuration
     }
     if (!out->corelog_level ||
         (strcmp(out->corelog_level, "debug") && strcmp(out->corelog_level, "info") &&
+         strcmp(out->corelog_level, "sui") &&
          strcmp(out->corelog_level, "warn") && strcmp(out->corelog_level, "error") &&
          strcmp(out->corelog_level, "fatal") && strcmp(out->corelog_level, "off"))) {
-        printf("invalid --corelog-enable level: %s (expected debug, info, warn, error, fatal, or off)",
+        printf("invalid --corelog-enable level: %s (expected debug, info, sui, warn, error, fatal, or off)",
                           out->corelog_level ? out->corelog_level : "(null)");
         return false;
     }
@@ -437,6 +442,21 @@ int main(int argc, char **argv)
 
     core_t core = {0};
     core_logger_set_status_line_enabled(config.enable_status);
+
+    if (config.test_script)
+    {
+#ifdef _WIN32
+        core_logger_error("--test-script is currently supported only by the Linux core");
+        return cleanup(&parser, &config, NULL, 0, 0, 0, 2);
+#else
+        int ok = core_test_script(&core, (char *)config.test_script);
+        if (!ok)
+        {
+            core_logger_error("Lua script test failed: %s (%s)", core_error_name(core.last_error), core_error_to_string(core.last_error));
+        }
+        return cleanup(&parser, &config, NULL, 0, 0, 0, ok ? 0 : 1);
+#endif
+    }
 
     if (!core_init(&core, config.script ? config.script : config.script_dir, config.max_coro, config.op_timeout_ms, config.sandboxed, config.lua_hotloop_threshold))
     {

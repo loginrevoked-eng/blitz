@@ -130,6 +130,18 @@ The core loads the library, looks up `sqwidward_plugin_v1`, validates the vtable
 
 The plugin owns its state and asynchronous action data. Keep the module library loaded while callbacks can still enter its code, finish or close all plugin TCP handles before `close`, and free action data exactly once on every completion or start-failure path.
 
+## Checking a Lua script
+
+Use the command-line-only `--test-script` option to initialize the LuaJIT script engine, register the `tcp` and `logger` APIs, load one script, and call its `test()` function with no arguments without starting the scanner:
+
+```sh
+./build/linux-luajit/main --test-script scripts/example.lua
+```
+
+This mode does not read a `test_script` setting from `scan.conf`. It only requires a `test()` function, either global or returned in a table. It does not require or call `portrule` or `action`. The engine calls `test()` in a Luatcp coroutine, so it can use the normal `tcp` and `logger` APIs. The function receives no arguments.
+
+Lua scripts can log success with `logger.sui("message")` or `logger.core_logger_sui("message")`. The corresponding level constant is `logger.CORE_LOGGER_SUI`, and `sui` is accepted as a core logger threshold.
+
 ### Lua TCP TLS verification
 
 Lua TCP sockets use `socket:start_tls(hostname, verify)`. The second argument is required and must be a boolean:

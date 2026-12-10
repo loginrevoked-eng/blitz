@@ -9,9 +9,27 @@ static uint16_t active_port;
 static int filter_installed;
 static int cleanup_registered;
 
-static int nft_run_command(const char *cmd)
+/* Create a context whose stdout/stderr output is captured in buffers
+ * instead of being printed to the console. */
+static struct nft_ctx *nft_ctx_new_quiet(void)
 {
     struct nft_ctx *nft = nft_ctx_new(NFT_CTX_DEFAULT);
+    if (!nft)
+    {
+        return NULL;
+    }
+
+    if (nft_ctx_buffer_output(nft) != 0 || nft_ctx_buffer_error(nft) != 0)
+    {
+        nft_ctx_free(nft);
+        return NULL;
+    }
+    return nft;
+}
+
+static int nft_run_command(const char *cmd)
+{
+    struct nft_ctx *nft = nft_ctx_new_quiet();
     if (!nft)
     {
         return -1;
@@ -24,19 +42,13 @@ static int nft_run_command(const char *cmd)
 
 static int nft_object_exists(const char *cmd)
 {
-    struct nft_ctx *nft = nft_ctx_new(NFT_CTX_DEFAULT);
+    struct nft_ctx *nft = nft_ctx_new_quiet();
     if (!nft)
     {
         return 0;
     }
 
-    if (nft_ctx_buffer_error(nft) != 0)
-    {
-        nft_ctx_free(nft);
-        return 0;
-    }
     int exists = nft_run_cmd_from_buffer(nft, cmd) == 0;
-    nft_ctx_unbuffer_error(nft);
     nft_ctx_free(nft);
     return exists;
 }
@@ -98,15 +110,14 @@ int nft_undrop_tcp(uint16_t port)
         return -1;
     }
 
-    struct nft_ctx *nft = nft_ctx_new(NFT_CTX_DEFAULT);
+    struct nft_ctx *nft = nft_ctx_new_quiet();
     if (!nft)
     {
         return -1;
     }
 
     nft_ctx_output_set_flags(nft, NFT_CTX_OUTPUT_HANDLE);
-    if (nft_ctx_buffer_output(nft) != 0 ||
-        nft_run_cmd_from_buffer(nft, "list chain inet filter input") != 0)
+    if (nft_run_cmd_from_buffer(nft, "list chain inet filter input") != 0)
     {
         nft_ctx_free(nft);
         return -1;
@@ -131,7 +142,6 @@ int nft_undrop_tcp(uint16_t port)
         nft_ctx_free(nft);
         return -1;
     }
-    nft_ctx_unbuffer_output(nft);
 
     char del_cmd[128];
     snprintf(del_cmd, sizeof(del_cmd),
