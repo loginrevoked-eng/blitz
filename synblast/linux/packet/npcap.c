@@ -177,14 +177,14 @@ pcap_recv_error pcap_recv(const syn_scan_options_t *cfg, pcap_t *hndl, uint32_t 
     }
 
     uint16_t f = eth.ip.tcp.flags;
-    if ((f & TCP_FLAG_SYN_ACK) == TCP_FLAG_SYN_ACK || (f & TCP_FLAG_RST)) {
+    if ((f & TCP_FLAG_SYN_ACK) == TCP_FLAG_SYN_ACK || (f & PKT_TCP_RST)) {
         if (addr) {
             *addr = read_u32_be(eth.ip.src_ip);
         }
         if (port) {
             *port = eth.ip.tcp.src_port;
         }
-        return (f & TCP_FLAG_RST) ? PCAP_RECV_CLOSED : PCAP_RECV_OPEN;
+        return (f & PKT_TCP_RST) ? PCAP_RECV_CLOSED : PCAP_RECV_OPEN;
     }
 
     return PCAP_RECV_IGNORE;

@@ -15,6 +15,7 @@
 
 enum { RM_ANY, RM_EXACT, RM_ALL };
 enum { OP_NONE, OP_CONNECT, OP_READ, OP_WRITE, OP_TLS, OP_GATHER };
+enum { OP_SLEEP = OP_GATHER + 1 };
 
 typedef struct sock sock_t;
 typedef struct run run_t;
@@ -551,6 +552,26 @@ static run_t *check_run(lua_State *L, const char *what) {
     return r;
 }
 
+static void on_sleep(uv_timer_t *timer) {
+    run_t *r = timer->data;
+    if (r->op != OP_SLEEP) return;
+    r->op = OP_NONE;
+    lua_pushboolean(r->co, 1);
+    resume(r, 1);
+}
+
+/* sleep(ms): suspends only the calling coroutine; not limited by timeout_ms */
+static int l_sleep(lua_State *L) {
+    lua_Number ms = luaL_checknumber(L, 1);
+    luaL_argcheck(L, ms >= 0 && ms <= 4294967295.0, 1, "sleep time out of range");
+    run_t *r = check_run(L, "sleep");
+    uv_update_time(uv_default_loop());      /* count from now, not from the last loop tick */
+    int rc = uv_timer_start(&r->timer, on_sleep, (uint64_t)ms, 0);
+    if (rc < 0) return push_uv_error(L, rc);
+    r->op = OP_SLEEP;
+    return lua_yield(L, 0);
+}
+
 luatcp_error_t luatcp_start(lua_State *L, int nargs, unsigned timeout_ms,
                             luatcp_done_cb done, void *ud) {
     run_t *r = calloc(1, sizeof *r);
@@ -1038,5 +1059,7 @@ void luatcp_add_module(lua_State *L, const char *name)
     lua_setfield(L, -2, "spawn");
     lua_pushcfunction(L, l_gather);
     lua_setfield(L, -2, "gather");
+    lua_pushcfunction(L, l_sleep);
+    lua_setfield(L, -2, "sleep");
     lua_setglobal(L, name);
 }

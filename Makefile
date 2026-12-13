@@ -25,7 +25,7 @@ TARGET = $(BUILD_DIR)/main$(if $(filter win32,$(PLATFORM)),.exe,)
 CFLAGS ?= -O2 -Wall -Wextra -std=c11 -D_POSIX_C_SOURCE=200809L -D_DEFAULT_SOURCE
 override CFLAGS += $(ASAN_CFLAGS)
 CPPFLAGS += -I. -Icore/$(PLATFORM) -Isynblast/$(PLATFORM) -Isynblast/$(PLATFORM)/picker $(shell $(PKG_CONFIG) --cflags libuv inih luajit)
-LDFLAGS ?=
+LDFLAGS += -lssl -lcrypto -lpcap
 override LDFLAGS += $(ASAN_LDFLAGS)
 LDLIBS += $(shell $(PKG_CONFIG) --libs libuv inih luajit) -pthread -lm
 ifeq ($(PLATFORM),win32)

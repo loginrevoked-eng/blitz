@@ -83,7 +83,7 @@ uint16_t calculate_checksum(const uint8_t *data, size_t len)
 void tcp_init(struct tcp_hdr_t *t)
 {
     memset(t, 0, sizeof(*t));
-    t->flags = TCP_FLAG_SYN;
+    t->flags = PKT_TCP_SYN;
     t->window = 65535;
 }
 
