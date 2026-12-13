@@ -1,0 +1,8 @@
+*.o
+**/build/**
+*.exe
+**/trash/**
+trash/*
+**/bin/**
+**/stuff/**
+**/lua/**
